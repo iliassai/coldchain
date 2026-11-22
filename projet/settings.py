@@ -133,7 +133,6 @@ EMAIL_BACKEND = (
 
 # Optional Telegram notifications.
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
-TELEGRAM_CHAT_ID = os.environ.get("TELEGRAM_CHAT_ID", "")
 
 MIN_TEMP = 5
 MAX_TEMP = 25

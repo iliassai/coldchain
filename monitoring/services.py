@@ -6,7 +6,7 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import APIException, ValidationError
 
-from .models import Incident, Measurement, Refrigerator, Sensor, ThresholdPolicy
+from .models import Incident, IncidentNotification, Measurement, Refrigerator, Sensor, ThresholdPolicy
 
 
 class IdempotencyConflict(APIException):
@@ -37,7 +37,9 @@ def _same_request(measurement, temperature, humidity, measured_at):
     )
 
 
-def record_measurement(*, sensor_id, external_id, temperature, humidity=None, measured_at=None, is_test=False):
+def record_measurement(
+    *, sensor_id, external_id, temperature, humidity=None, measured_at=None, is_test=False, test_run_id=None
+):
     """Persist one measurement. Replays are returned, conflicting key reuse is rejected."""
     try:
         sensor = Sensor.objects.select_related("refrigerator").get(pk=sensor_id)
@@ -67,9 +69,11 @@ def record_measurement(*, sensor_id, external_id, temperature, humidity=None, me
                     raise IdempotencyConflict()
                 return existing, False
 
-            latest = Measurement.objects.filter(sensor__refrigerator=refrigerator, is_test=is_test).order_by(
-                "-measured_at", "-received_at"
-            ).first()
+            latest = Measurement.objects.filter(
+                sensor__refrigerator=refrigerator,
+                is_test=is_test,
+                test_run_id=test_run_id,
+            ).order_by("-measured_at", "-received_at").first()
             # The inner savepoint permits recovery from a concurrent duplicate
             # key without marking the transaction as broken.
             with transaction.atomic():
@@ -81,6 +85,7 @@ def record_measurement(*, sensor_id, external_id, temperature, humidity=None, me
                     humidity=humidity,
                     measured_at=sample_time,
                     is_test=is_test,
+                    test_run_id=test_run_id,
                 )
             if not is_test:
                 Sensor.objects.filter(pk=sensor.pk).filter(
@@ -94,7 +99,9 @@ def record_measurement(*, sensor_id, external_id, temperature, humidity=None, me
                     kind=Incident.Kind.TEMPERATURE_OUT_OF_RANGE,
                     status=Incident.Status.OPEN,
                     is_test=is_test,
+                    test_run_id=test_run_id,
                 ).first()
+                resolution_recipient_ids = None
                 if out_of_range and open_incident is None:
                     Incident.objects.create(
                         refrigerator=refrigerator,
@@ -105,12 +112,45 @@ def record_measurement(*, sensor_id, external_id, temperature, humidity=None, me
                         trigger_measurement=measurement,
                         threshold_policy=policy,
                         is_test=is_test,
+                        test_run_id=test_run_id,
                     )
                 elif not out_of_range and open_incident is not None:
+                    # Only inform recipients who were already included in this
+                    # incident's escalation before the resolving sample arrived.
+                    resolution_recipient_ids = set(
+                        IncidentNotification.objects.filter(incident=open_incident)
+                        .values_list("recipient_id", flat=True)
+                    )
                     open_incident.status = Incident.Status.RESOLVED
                     open_incident.resolved_at = sample_time
                     open_incident.resolution_measurement = measurement
                     open_incident.save(update_fields=("status", "resolved_at", "resolution_measurement"))
+                    IncidentNotification.objects.filter(
+                        incident=open_incident,
+                        measurement__isnull=True,
+                        delivery_status=IncidentNotification.DeliveryStatus.SCHEDULED,
+                    ).update(
+                        delivery_status=IncidentNotification.DeliveryStatus.CANCELLED,
+                        acknowledgement_status=IncidentNotification.AcknowledgementStatus.CANCELLED,
+                    )
+                    IncidentNotification.objects.filter(
+                        incident=open_incident,
+                        delivery_status=IncidentNotification.DeliveryStatus.SENT,
+                        acknowledgement_status=IncidentNotification.AcknowledgementStatus.PENDING,
+                        measurement__isnull=True,
+                    ).update(acknowledgement_status=IncidentNotification.AcknowledgementStatus.CANCELLED)
+                if open_incident is not None:
+                    # Import locally to avoid a module cycle: the notification
+                    # service uses the same incident and measurement models.
+                    from .notification_service import create_measurement_notifications
+
+                    create_measurement_notifications(
+                        incident=open_incident,
+                        measurement=measurement,
+                        now=received_time,
+                        recipient_ids=resolution_recipient_ids,
+                        strict_thresholds=resolution_recipient_ids is not None,
+                    )
     except IntegrityError:
         existing = Measurement.objects.filter(sensor=sensor, external_id=external_id).first()
         if existing and _same_request(existing, temperature, humidity, measured_at):

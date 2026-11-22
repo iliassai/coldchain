@@ -37,6 +37,11 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     email = models.EmailField(unique=True)
     full_name = models.CharField(max_length=200, blank=True)
+    telegram_chat_id = models.CharField(
+        max_length=128,
+        blank=True,
+        help_text="Telegram destination for incident notifications to this operator.",
+    )
     role = models.CharField(max_length=16, choices=Role.choices, default=Role.OPERATOR_1)
     is_active = models.BooleanField(default=True)
     is_staff = models.BooleanField(default=False)

@@ -1,12 +1,15 @@
 import uuid
+from datetime import timedelta
 
 from django.contrib import admin
 from django.contrib import messages
+from django.db import transaction
 from django.shortcuts import redirect, render
 from django.urls import path, reverse
+from django.utils import timezone
 
 from .forms import TestMeasurementForm
-from .models import Incident, Measurement, Refrigerator, Sensor, ThresholdPolicy
+from .models import Incident, IncidentNotification, Measurement, Refrigerator, Sensor, ThresholdPolicy
 from .services import ThresholdNotConfigured, record_measurement
 
 
@@ -81,14 +84,39 @@ class IncidentAdmin(admin.ModelAdmin):
             form = TestMeasurementForm(request.POST)
             if form.is_valid():
                 sensor = form.cleaned_data["sensor"]
+                open_incident = Incident.objects.filter(
+                    refrigerator=sensor.refrigerator,
+                    is_test=True,
+                    status=Incident.Status.OPEN,
+                ).first()
+                test_run_id = open_incident.test_run_id if open_incident else None
+                if test_run_id is None:
+                    test_run_id = uuid.uuid4()
+                    if open_incident:
+                        open_incident.test_run_id = test_run_id
+                        open_incident.save(update_fields=("test_run_id",))
+                now = timezone.now()
                 try:
-                    measurement, _created = record_measurement(
-                        sensor_id=sensor.pk,
-                        external_id=f"admin-test-{uuid.uuid4()}",
-                        temperature=form.cleaned_data["temperature"],
-                        humidity=form.cleaned_data["humidity"],
-                        is_test=True,
-                    )
+                    with transaction.atomic():
+                        if open_incident:
+                            # Each submitted test reading advances the virtual incident
+                            # clock by one normal 20-minute sensor interval.
+                            reading_count = Measurement.objects.filter(
+                                is_test=True, test_run_id=test_run_id
+                            ).count()
+                            simulated_start = now - timedelta(minutes=20 * max(reading_count, 1))
+                            if simulated_start < open_incident.started_at:
+                                open_incident.started_at = simulated_start
+                                open_incident.save(update_fields=("started_at",))
+                        measurement, _created = record_measurement(
+                            sensor_id=sensor.pk,
+                            external_id=f"admin-test-{uuid.uuid4()}",
+                            temperature=form.cleaned_data["temperature"],
+                            humidity=form.cleaned_data["humidity"],
+                            measured_at=now,
+                            is_test=True,
+                            test_run_id=test_run_id,
+                        )
                 except ThresholdNotConfigured as exc:
                     form.add_error(None, str(exc.detail))
                 else:
@@ -100,6 +128,7 @@ class IncidentAdmin(admin.ModelAdmin):
                     messages.success(
                         request,
                         f"Test reading {measurement.temperature} °C recorded; test incident {state}. "
+                        "Each test reading advances the test incident by 20 simulated minutes. "
                         "Live measurements and incidents were not changed.",
                     )
                     return redirect(reverse("admin:monitoring_incident_changelist"))
@@ -113,6 +142,30 @@ class IncidentAdmin(admin.ModelAdmin):
             "form": form,
         }
         return render(request, "admin/monitoring/incident/simulate_reading.html", context)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(IncidentNotification)
+class IncidentNotificationAdmin(admin.ModelAdmin):
+    list_display = (
+        "incident",
+        "recipient",
+        "escalation_level",
+        "scheduled_for",
+        "delivery_status",
+        "acknowledgement_status",
+    )
+    list_filter = ("escalation_level", "delivery_status", "acknowledgement_status")
+    search_fields = ("incident__refrigerator__name", "recipient__email", "destination")
+    readonly_fields = tuple(field.name for field in IncidentNotification._meta.fields)
 
     def has_add_permission(self, request):
         return False

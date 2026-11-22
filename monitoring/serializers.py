@@ -1,5 +1,7 @@
 from rest_framework import serializers
 
+from .models import Incident, IncidentAcknowledgement, IncidentComment, IncidentNotification
+
 
 class MeasurementIngestSerializer(serializers.Serializer):
     external_id = serializers.CharField(max_length=128, trim_whitespace=True)
@@ -54,3 +56,105 @@ class LegacyMeasurementResponseSerializer(serializers.Serializer):
     temp = serializers.DecimalField(source="temperature", max_digits=6, decimal_places=2, read_only=True)
     hum = serializers.DecimalField(source="humidity", max_digits=5, decimal_places=2, allow_null=True, read_only=True)
     dt = serializers.DateTimeField(source="measured_at", read_only=True)
+
+
+class IncidentMeasurementSerializer(serializers.Serializer):
+    id = serializers.UUIDField(read_only=True)
+    sensor = serializers.UUIDField(source="sensor_id", read_only=True)
+    temperature = serializers.DecimalField(max_digits=6, decimal_places=2, read_only=True)
+    humidity = serializers.DecimalField(max_digits=5, decimal_places=2, allow_null=True, read_only=True)
+    measured_at = serializers.DateTimeField(read_only=True)
+
+
+class IncidentUserSerializer(serializers.Serializer):
+    id = serializers.IntegerField(read_only=True)
+    full_name = serializers.CharField(read_only=True)
+    role = serializers.CharField(read_only=True)
+
+
+class IncidentAcknowledgementSerializer(serializers.ModelSerializer):
+    user = IncidentUserSerializer(read_only=True)
+
+    class Meta:
+        model = IncidentAcknowledgement
+        fields = ("id", "user", "acknowledged_at")
+
+
+class IncidentCommentSerializer(serializers.ModelSerializer):
+    author = IncidentUserSerializer(read_only=True)
+
+    class Meta:
+        model = IncidentComment
+        fields = ("id", "author", "body", "created_at")
+
+
+class IncidentNotificationSerializer(serializers.ModelSerializer):
+    recipient = IncidentUserSerializer(read_only=True)
+    acknowledgements = IncidentAcknowledgementSerializer(many=True, read_only=True)
+    comments = IncidentCommentSerializer(many=True, read_only=True)
+    is_test = serializers.BooleanField(source="incident.is_test", read_only=True)
+    measurement = IncidentMeasurementSerializer(read_only=True)
+
+    class Meta:
+        model = IncidentNotification
+        fields = (
+            "id",
+            "recipient",
+            "is_test",
+            "trigger_type",
+            "measurement",
+            "escalation_level",
+            "scheduled_for",
+            "acknowledgement_deadline",
+            "delivery_status",
+            "acknowledgement_status",
+            "sent_at",
+            "missed_at",
+            "acknowledgements",
+            "comments",
+        )
+
+
+class ThresholdPolicySnapshotSerializer(serializers.Serializer):
+    id = serializers.UUIDField(read_only=True)
+    min_temperature = serializers.DecimalField(max_digits=6, decimal_places=2, read_only=True)
+    max_temperature = serializers.DecimalField(max_digits=6, decimal_places=2, read_only=True)
+
+
+class IncidentSerializer(serializers.ModelSerializer):
+    refrigerator = serializers.SerializerMethodField()
+    sensor = serializers.SerializerMethodField()
+    trigger_measurement = IncidentMeasurementSerializer(read_only=True)
+    resolution_measurement = IncidentMeasurementSerializer(read_only=True)
+    threshold_policy = ThresholdPolicySnapshotSerializer(read_only=True)
+
+    class Meta:
+        model = Incident
+        fields = (
+            "id",
+            "refrigerator",
+            "sensor",
+            "kind",
+            "status",
+            "is_test",
+            "started_at",
+            "resolved_at",
+            "trigger_measurement",
+            "resolution_measurement",
+            "threshold_policy",
+        )
+
+    def get_refrigerator(self, incident):
+        return {"id": str(incident.refrigerator_id), "name": incident.refrigerator.name}
+
+    def get_sensor(self, incident):
+        return {"id": str(incident.sensor_id), "name": incident.sensor.name}
+
+
+class IncidentCommentCreateSerializer(serializers.Serializer):
+    body = serializers.CharField(max_length=4000, trim_whitespace=True)
+
+    def validate_body(self, value):
+        if not value.strip():
+            raise serializers.ValidationError("A comment cannot be blank.")
+        return value

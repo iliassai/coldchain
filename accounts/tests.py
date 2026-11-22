@@ -1,6 +1,8 @@
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
+from .forms import ColdChainUserChangeForm, ColdChainUserCreationForm
+
 
 class UserModelTests(TestCase):
     def test_email_is_normalized_and_used_as_login(self):
@@ -17,3 +19,7 @@ class UserModelTests(TestCase):
         self.assertTrue(user.is_staff)
         self.assertTrue(user.is_superuser)
         self.assertEqual(user.role, get_user_model().Role.ADMIN)
+
+    def test_admin_user_forms_include_telegram_destination(self):
+        self.assertIn("telegram_chat_id", ColdChainUserCreationForm().fields)
+        self.assertIn("telegram_chat_id", ColdChainUserChangeForm().fields)

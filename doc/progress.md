@@ -1,7 +1,7 @@
 # Cold Chain implementation checkpoint
 
 **Implementation branch:** `feat/cold-chain-backend-v1`
-**Latest verified implementation checkpoint:** `a2ca15f fix: stop legacy dashboard polling during backend development` (repository commit; incident lifecycle changes below are uncommitted)
+**Latest verified implementation checkpoint:** `7e67461 feat: detect and resolve temperature incidents`
 
 This snapshot records the backend implementation and the local sensor flow. The executable backend and firmware are in this branch. See [sensor-onboarding.md](sensor-onboarding.md) for repeatable local setup and device provisioning.
 
@@ -30,17 +30,23 @@ This snapshot records the backend implementation and the local sensor flow. The 
 - Django admin provides **Monitoring → Incidents → Simulate test reading**. It sends a reading through the same lifecycle logic, flags the measurement and incident as test data, and keeps test transitions and sensor contact time separate from live data. Migration `0003` adds the test markers and scopes the open-incident constraint by test/live status.
 - The admin simulation and access-control tests pass; the current full suite has 27 tests.
 
-## Next backend task
+## Operator incident and Telegram notification milestone
 
-Continue on `feat/cold-chain-backend-v1` with role-filtered incident query/timeline APIs and operator acknowledgement/comment actions, keeping audit events as their own bounded scope if needed. The temperature lifecycle task is implemented in the current uncommitted work. Suggested commit message for that completed milestone: **`feat: detect and resolve temperature incidents`**.
+- Added paginated incident list/detail/timeline APIs and moved acknowledgement/comment actions to specific notification IDs. A notification has its own recipient, level, due time, 20-minute acknowledgement deadline, Telegram destination snapshot, delivery state, and acknowledgement state.
+- The schedule is level 1 at incident start then every 20 minutes; level 2 starts at 60 minutes; level 3 starts at 120 minutes. Each active user at that level receives a separate notification. Previous acknowledgements do not suppress later reminders. A sent notification without an acknowledgement is marked missed at its deadline.
+- Every newly accepted, chronologically newer measurement during an open incident also creates a separate notification for each active recipient at every escalation level reached at that measurement time. A resolving measurement sends a final update only to recipients who were already notified, so it cannot introduce level 2 or 3 at the instant the incident closes. Stale readings and idempotent replays do not create updates.
+- When a reading update lands within one minute of a scheduled reminder for the same recipient and level, that update satisfies the reminder slot to prevent duplicate Telegram messages. Standalone scheduled reminders are labeled as such and include the latest reading.
+- Telegram delivery is handled by `manage.py dispatch_incident_notifications`, intended to run once per minute. Delivery outcomes and retry state are persisted. Resolving the incident cancels unsent notifications and outstanding acknowledgement windows.
+- Each recipient can acknowledge their own sent notification once and add comments to that acknowledged notification. Every level can see all notification, acknowledgement, missed, and comment events in an open incident timeline. Level 1/2 history restrictions remain enforced. Test incidents are hidden by default and available with explicit `include_test=true` for end-to-end testing.
+- Telegram bot token is configured through `TELEGRAM_BOT_TOKEN`; each operator's chat ID is configured in Django admin. Notification rows snapshot the destination so later account edits do not rewrite history.
+- Migrations: `accounts/migrations/0002_user_telegram_chat_id.py`, `monitoring/migrations/0004_incidentnotification_incidentcomment_and_more.py`, `0005_incident_test_run_id_measurement_test_run_id.py`, and `0006_remove_incidentnotification_unique_incident_notification_slot_and_more.py`.
+- Acknowledgement API semantics changed from one acknowledgement per incident to one per notification. No frontend changes are included.
+- Admin test readings use a virtual cadence: the first out-of-range reading opens a test incident at `t=0`, and each further test reading advances it by 20 minutes. This lets reading-triggered notifications exercise level 2 on reading 4 and level 3 on reading 7 without waiting. A test-run ID isolates its readings from older simulated runs. `dispatch_incident_notifications --test-only` delivers only test notifications with a `[TEST]` prefix.
+- Verification: all 39 tests pass, `manage.py check` passes, and `makemigrations --check --dry-run` reports no changes. PostgreSQL concurrency and real Telegram delivery still need deployment-level verification. These clarified changes are uncommitted.
 
-### Agent prompt
+## Next project task
 
-> Implement the next backend phase for Cold Chain on `feat/cold-chain-backend-v1`. Read `doc/backend-architecture.md`, `doc/backend-implementation-plan.md`, and this checkpoint first. Add a temperature `Incident` model and connect incident lifecycle processing to newly created measurements in the existing ingestion service.
->
-> When a newly accepted, chronologically newer measurement is below the effective threshold minimum or above its maximum, open one temperature incident for that refrigerator and link its trigger measurement and effective threshold policy. When a later, chronologically newer reading is within the inclusive range, resolve that open incident and link the resolving measurement. Equality with a threshold is in range. Idempotent replays must not reprocess transitions, and stale readings must not resolve an incident. Make creation/resolution atomic with measurement ingestion and protect against duplicate open temperature incidents under concurrent requests using an appropriate database constraint and transaction strategy.
->
-> Add focused tests for below-minimum and above-maximum opening, in-range resolution, inclusive boundaries, repeated out-of-range readings, stale readings, idempotent replay, per-refrigerator threshold precedence, and duplicate prevention. Run the existing suite and checks. Do not implement acknowledgements/comments, audit events, notifications/escalation, push, CSV, or frontend/dashboard changes in this task. Preserve `/api/post` and the modern ingestion endpoint, report migration implications, changed files, tests run, and remaining decisions.
+The real monitoring API is ready for a frontend slice using the current session/Basic authentication and role contract, while login/current-user UX remains to be designed. Generic audit events and measurement history APIs are still follow-up work. Confirm the frontend authentication approach before replacing mock data with live API calls.
 
 ## Frontend timing
 
@@ -52,8 +58,7 @@ See [frontend-readiness.md](frontend-readiness.md) for the gate checklist and [f
 
 ## Later work
 
-1. Incident query/timeline APIs, acknowledgements, comments, and audit events.
-2. Durable notifications and level 1/2/3 escalation.
-3. Measurement/dashboard read API and frontend integration; the current dashboard is static.
-4. Decide whether and how to import legacy `Dht11` data and deploy the new schema to PythonAnywhere.
-5. PostgreSQL integration tests for concurrency-sensitive constraints before production deployment.
+1. Frontend integration and human login/current-user flow.
+2. Generic audit-event model and measurement history/dashboard read APIs.
+3. Decide whether and how to import legacy `Dht11` data and deploy the new schema to PythonAnywhere.
+4. PostgreSQL integration tests for concurrency-sensitive constraints before production deployment.

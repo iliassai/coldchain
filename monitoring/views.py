@@ -1,18 +1,277 @@
+from uuid import UUID
+
+from django.db import transaction
+from django.db.models import Q
+from django.shortcuts import get_object_or_404
+from django.utils.dateparse import parse_datetime
 from django.utils import timezone
-from rest_framework import status
-from rest_framework.exceptions import ValidationError
+from rest_framework import serializers, status
+from rest_framework.authentication import BasicAuthentication, SessionAuthentication
+from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
+from rest_framework.pagination import PageNumberPagination
+from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .authentication import SensorCredentialAuthentication
 from .permissions import IsSensorCredential
 from .serializers import (
+    IncidentAcknowledgementSerializer,
+    IncidentCommentCreateSerializer,
+    IncidentCommentSerializer,
+    IncidentNotificationSerializer,
+    IncidentSerializer,
     LegacyMeasurementIngestSerializer,
     LegacyMeasurementResponseSerializer,
     MeasurementIngestSerializer,
     MeasurementSerializer,
 )
+from .models import Incident, IncidentAcknowledgement, IncidentComment, IncidentNotification
+from .permissions import IsHumanOperator
 from .services import record_measurement
+
+
+class NotificationConflict(APIException):
+    status_code = status.HTTP_409_CONFLICT
+    default_detail = "This notification cannot be acknowledged in its current state."
+    default_code = "notification_conflict"
+
+
+class IncidentPagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = "page_size"
+    max_page_size = 100
+
+
+class HumanOperatorAPIView(APIView):
+    authentication_classes = (SessionAuthentication, BasicAuthentication)
+    permission_classes = (IsAuthenticated, IsHumanOperator)
+
+
+def _may_view_history(user):
+    return user.role in ("ADMIN", "OPERATOR_3")
+
+
+def _include_test_data(request):
+    value = request.query_params.get("include_test", "false").lower()
+    if value not in {"true", "false", "1", "0"}:
+        raise ValidationError({"include_test": "Use true or false."})
+    return value in {"true", "1"}
+
+
+def _accessible_incidents(user, *, include_test=False):
+    queryset = Incident.objects.all().select_related(
+        "refrigerator", "sensor", "threshold_policy", "trigger_measurement", "resolution_measurement"
+    )
+    if not include_test:
+        queryset = queryset.filter(is_test=False)
+    if not _may_view_history(user):
+        queryset = queryset.filter(status=Incident.Status.OPEN)
+    return queryset
+
+
+def _accessible_notifications(user, *, include_test=False):
+    queryset = IncidentNotification.objects.all().select_related(
+        "incident", "recipient", "incident__refrigerator"
+    )
+    if not include_test:
+        queryset = queryset.filter(incident__is_test=False)
+    if not _may_view_history(user):
+        queryset = queryset.filter(
+            Q(incident__status=Incident.Status.OPEN)
+            | Q(recipient=user, trigger_type=IncidentNotification.TriggerType.MEASUREMENT)
+        )
+    return queryset
+
+
+def _query_datetime(request, name):
+    raw = request.query_params.get(name)
+    if raw is None:
+        return None
+    value = parse_datetime(raw)
+    if value is None:
+        raise ValidationError({name: "Use an ISO 8601 datetime."})
+    if timezone.is_naive(value):
+        raise ValidationError({name: "Datetime must include a timezone."})
+    return value
+
+
+class IncidentListView(HumanOperatorAPIView):
+    def get(self, request):
+        include_test = _include_test_data(request)
+        queryset = _accessible_incidents(request.user, include_test=include_test).order_by("-started_at")
+        status_filter = request.query_params.get("status", Incident.Status.OPEN)
+        if status_filter not in Incident.Status.values:
+            raise ValidationError({"status": "Choose OPEN or RESOLVED."})
+        if status_filter == Incident.Status.RESOLVED and not _may_view_history(request.user):
+            raise PermissionDenied("Your role can only view open incidents.")
+        queryset = queryset.filter(status=status_filter)
+
+        kind = request.query_params.get("kind")
+        if kind:
+            if kind not in Incident.Kind.values:
+                raise ValidationError({"kind": "Unknown incident kind."})
+            queryset = queryset.filter(kind=kind)
+        refrigerator = request.query_params.get("refrigerator")
+        if refrigerator:
+            try:
+                refrigerator = UUID(refrigerator)
+            except ValueError:
+                raise ValidationError({"refrigerator": "Use a refrigerator UUID."}) from None
+            queryset = queryset.filter(refrigerator_id=refrigerator)
+
+        started_after = _query_datetime(request, "from")
+        started_before = _query_datetime(request, "to")
+        if started_after and started_before and started_after > started_before:
+            raise ValidationError({"from": "Must be earlier than or equal to 'to'."})
+        if started_after:
+            queryset = queryset.filter(started_at__gte=started_after)
+        if started_before:
+            queryset = queryset.filter(started_at__lte=started_before)
+
+        paginator = IncidentPagination()
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        return paginator.get_paginated_response(IncidentSerializer(page, many=True).data)
+
+
+class IncidentDetailView(HumanOperatorAPIView):
+    def get(self, request, incident_id):
+        incident = get_object_or_404(
+            _accessible_incidents(request.user, include_test=_include_test_data(request)), pk=incident_id
+        )
+        return Response(IncidentSerializer(incident).data)
+
+
+class IncidentTimelineView(HumanOperatorAPIView):
+    def get(self, request, incident_id):
+        incident = get_object_or_404(
+            _accessible_incidents(request.user, include_test=_include_test_data(request)), pk=incident_id
+        )
+        date_field = serializers.DateTimeField()
+        serialized_incident = IncidentSerializer(incident).data
+        events = [
+            {
+                "type": "opened",
+                "occurred_at": date_field.to_representation(incident.started_at),
+                "_sort_at": incident.started_at,
+                "data": {
+                    "trigger_measurement": serialized_incident["trigger_measurement"],
+                    "threshold_policy": serialized_incident["threshold_policy"],
+                },
+            }
+        ]
+        notifications = incident.notifications.select_related("recipient").prefetch_related(
+            "acknowledgements__user", "comments__author"
+        )
+        for notification in notifications:
+            events.append({
+                "type": "notification",
+                "occurred_at": date_field.to_representation(notification.scheduled_for),
+                "_sort_at": notification.scheduled_for,
+                "data": IncidentNotificationSerializer(notification).data,
+            })
+            for acknowledgement in notification.acknowledgements.all():
+                events.append({
+                    "type": "acknowledged",
+                    "occurred_at": date_field.to_representation(acknowledgement.acknowledged_at),
+                    "_sort_at": acknowledgement.acknowledged_at,
+                    "data": IncidentAcknowledgementSerializer(acknowledgement).data,
+                })
+            for comment in notification.comments.all():
+                events.append({
+                    "type": "commented",
+                    "occurred_at": date_field.to_representation(comment.created_at),
+                    "_sort_at": comment.created_at,
+                    "data": IncidentCommentSerializer(comment).data,
+                })
+            if notification.acknowledgement_status == IncidentNotification.AcknowledgementStatus.MISSED:
+                events.append({
+                    "type": "missed",
+                    "occurred_at": date_field.to_representation(notification.missed_at),
+                    "_sort_at": notification.missed_at,
+                    "data": {"notification": str(notification.pk), "recipient": str(notification.recipient_id)},
+                })
+        if incident.resolved_at:
+            events.append({
+                "type": "resolved",
+                "occurred_at": date_field.to_representation(incident.resolved_at),
+                "_sort_at": incident.resolved_at,
+                "data": {"resolution_measurement": serialized_incident["resolution_measurement"]},
+            })
+        events.sort(key=lambda event: (event["_sort_at"], event["type"]))
+        for event in events:
+            del event["_sort_at"]
+        return Response({"incident": serialized_incident, "events": events})
+
+
+class NotificationAcknowledgeView(HumanOperatorAPIView):
+    def post(self, request, notification_id):
+        expired = False
+        with transaction.atomic():
+            notification = get_object_or_404(
+                _accessible_notifications(
+                    request.user, include_test=_include_test_data(request)
+                ).select_for_update(),
+                pk=notification_id,
+            )
+            if notification.recipient_id != request.user.pk:
+                raise PermissionDenied("Only the notification recipient can acknowledge it.")
+            acknowledgement = IncidentAcknowledgement.objects.filter(
+                notification=notification, user=request.user
+            ).first()
+            if acknowledgement:
+                created = False
+            elif notification.acknowledgement_status != IncidentNotification.AcknowledgementStatus.PENDING:
+                raise NotificationConflict("This notification is no longer awaiting acknowledgement.")
+            elif notification.delivery_status != IncidentNotification.DeliveryStatus.SENT:
+                raise NotificationConflict("This notification has not been sent.")
+            elif notification.acknowledgement_deadline <= timezone.now():
+                notification.acknowledgement_status = IncidentNotification.AcknowledgementStatus.MISSED
+                notification.missed_at = timezone.now()
+                notification.save(update_fields=("acknowledgement_status", "missed_at"))
+                expired = True
+            elif (notification.incident.status != Incident.Status.OPEN
+                    and notification.trigger_type != IncidentNotification.TriggerType.MEASUREMENT):
+                raise NotificationConflict("The incident is no longer open.")
+            else:
+                acknowledgement = IncidentAcknowledgement.objects.create(
+                    notification=notification, user=request.user
+                )
+                notification.acknowledgement_status = IncidentNotification.AcknowledgementStatus.ACKNOWLEDGED
+                notification.save(update_fields=("acknowledgement_status",))
+                created = True
+        if expired:
+            return Response({"detail": "The acknowledgement window has expired."}, status=409)
+        return Response(
+            IncidentAcknowledgementSerializer(acknowledgement).data,
+            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+        )
+
+
+class NotificationCommentView(HumanOperatorAPIView):
+    def post(self, request, notification_id):
+        serializer = IncidentCommentCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            notification = get_object_or_404(
+                _accessible_notifications(
+                    request.user, include_test=_include_test_data(request)
+                ).select_for_update(),
+                pk=notification_id,
+            )
+            if notification.recipient_id != request.user.pk:
+                raise PermissionDenied("Only the notification recipient can comment on it.")
+            acknowledged = IncidentAcknowledgement.objects.filter(
+                notification=notification, user=request.user
+            ).exists()
+            if not acknowledged:
+                raise NotificationConflict("Acknowledge the notification before adding a comment.")
+            comment = IncidentComment.objects.create(
+                notification=notification,
+                author=request.user,
+                body=serializer.validated_data["body"],
+            )
+        return Response(IncidentCommentSerializer(comment).data, status=status.HTTP_201_CREATED)
 
 
 class MeasurementIngestView(APIView):

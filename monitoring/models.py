@@ -164,6 +164,7 @@ class Measurement(models.Model):
     measured_at = models.DateTimeField(default=timezone.now)
     received_at = models.DateTimeField(auto_now_add=True)
     is_test = models.BooleanField(default=False, db_index=True)
+    test_run_id = models.UUIDField(null=True, blank=True, db_index=True)
 
     class Meta:
         ordering = ("-measured_at", "-received_at")
@@ -207,6 +208,7 @@ class Incident(models.Model):
     threshold_policy = models.ForeignKey(ThresholdPolicy, on_delete=models.PROTECT, related_name="incidents")
     created_at = models.DateTimeField(auto_now_add=True)
     is_test = models.BooleanField(default=False, db_index=True)
+    test_run_id = models.UUIDField(null=True, blank=True, db_index=True)
 
     class Meta:
         ordering = ("-started_at",)
@@ -225,3 +227,106 @@ class Incident(models.Model):
 
     def __str__(self):
         return f"{self.get_kind_display()} at {self.refrigerator} ({self.status.lower()})"
+
+
+class IncidentNotification(models.Model):
+    class TriggerType(models.TextChoices):
+        SCHEDULED = "SCHEDULED", "Scheduled reminder"
+        MEASUREMENT = "MEASUREMENT", "Measurement update"
+
+    class DeliveryStatus(models.TextChoices):
+        SCHEDULED = "SCHEDULED", "Scheduled"
+        SENT = "SENT", "Sent"
+        FAILED = "FAILED", "Failed"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    class AcknowledgementStatus(models.TextChoices):
+        NOT_SENT = "NOT_SENT", "Not sent"
+        PENDING = "PENDING", "Awaiting acknowledgement"
+        ACKNOWLEDGED = "ACKNOWLEDGED", "Acknowledged"
+        MISSED = "MISSED", "Missed"
+        CANCELLED = "CANCELLED", "Cancelled"
+
+    class Level(models.IntegerChoices):
+        OPERATOR_1 = 1, "Operator level 1"
+        OPERATOR_2 = 2, "Operator level 2"
+        OPERATOR_3 = 3, "Operator level 3"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    incident = models.ForeignKey(Incident, on_delete=models.PROTECT, related_name="notifications")
+    recipient = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="incident_notifications")
+    escalation_level = models.PositiveSmallIntegerField(choices=Level.choices)
+    trigger_type = models.CharField(max_length=16, choices=TriggerType.choices, default=TriggerType.SCHEDULED)
+    measurement = models.ForeignKey(
+        Measurement,
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+        related_name="incident_notifications",
+    )
+    channel = models.CharField(max_length=16, default="TELEGRAM")
+    destination = models.CharField(max_length=128, blank=True)
+    scheduled_for = models.DateTimeField()
+    acknowledgement_deadline = models.DateTimeField()
+    delivery_status = models.CharField(max_length=12, choices=DeliveryStatus.choices, default=DeliveryStatus.SCHEDULED)
+    acknowledgement_status = models.CharField(
+        max_length=12, choices=AcknowledgementStatus.choices, default=AcknowledgementStatus.NOT_SENT
+    )
+    sent_at = models.DateTimeField(null=True, blank=True)
+    missed_at = models.DateTimeField(null=True, blank=True)
+    attempt_count = models.PositiveSmallIntegerField(default=0)
+    next_attempt_at = models.DateTimeField(null=True, blank=True)
+    last_error = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("scheduled_for", "escalation_level", "recipient_id")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("incident", "recipient", "channel", "scheduled_for"),
+                condition=Q(measurement__isnull=True),
+                name="unique_incident_notification_slot",
+            ),
+            models.UniqueConstraint(
+                fields=("incident", "recipient", "channel", "measurement"),
+                condition=Q(measurement__isnull=False),
+                name="unique_incident_reading_notification",
+            ),
+            models.CheckConstraint(
+                condition=Q(acknowledgement_deadline__gt=models.F("scheduled_for")),
+                name="notification_ack_deadline_after_schedule",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Level {self.escalation_level} notification for {self.incident} to {self.recipient}"
+
+
+class IncidentAcknowledgement(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    notification = models.ForeignKey(IncidentNotification, on_delete=models.PROTECT, related_name="acknowledgements")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="incident_acknowledgements")
+    acknowledged_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("acknowledged_at",)
+        constraints = [
+            models.UniqueConstraint(fields=("notification", "user"), name="one_ack_per_user_per_notification"),
+        ]
+
+    def __str__(self):
+        return f"{self.user} acknowledged {self.notification}"
+
+
+class IncidentComment(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    notification = models.ForeignKey(IncidentNotification, on_delete=models.PROTECT, related_name="comments")
+    author = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name="incident_comments")
+    body = models.TextField(max_length=4000)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("created_at",)
+
+    def __str__(self):
+        return f"Comment on {self.notification.incident} by {self.author}"

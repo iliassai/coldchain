@@ -11,7 +11,7 @@
 {% endblock %}
 
 {% block content %}
-<p>Test readings use the selected refrigerator’s effective threshold and the normal incident lifecycle. They are saved as test data and do not change live incidents or sensor contact times. Submit an out-of-range value to open a test incident, then an in-range value to resolve it.</p>
+<p>Test readings use the selected refrigerator’s effective threshold and the normal incident lifecycle. They are saved as test data and do not change live incidents or sensor contact times. The first out-of-range reading opens a test incident at t=0. Each later test reading advances that same open incident by 20 simulated minutes. Submit out-of-range readings to test escalation, then an in-range reading to resolve it.</p>
 <form method="post" novalidate>
   {% csrf_token %}
   {% if form.non_field_errors %}<div class="errornote">{{ form.non_field_errors }}</div>{% endif %}

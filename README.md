@@ -64,7 +64,7 @@ Copier le modèle de variables d’environnement et le modifier localement :
 cp .env.example .env
 ```
 
-Le secret Django de développement fourni dans `.env.example` est uniquement un exemple local. Remplacez-le par une valeur aléatoire avant tout partage ou déploiement (par exemple avec `python -c 'import secrets; print(secrets.token_urlsafe(50))'`). Le fichier `.env` est ignoré par Git. Les variables Gmail et Telegram sont conservées pour une future intégration; cette première fondation n’envoie pas encore de notifications.
+Le secret Django de développement fourni dans `.env.example` est uniquement un exemple local. Remplacez-le par une valeur aléatoire avant tout partage ou déploiement (par exemple avec `python -c 'import secrets; print(secrets.token_urlsafe(50))'`). Le fichier `.env` est ignoré par Git. Le bot Telegram utilise `TELEGRAM_BOT_TOKEN`; chaque utilisateur opérateur doit aussi avoir son identifiant de chat Telegram configuré par un administrateur.
 
 La configuration utilise `db-v2.sqlite3`. L’ancienne base `db.sqlite3` est conservée telle quelle car elle contient l’historique du prototype et a déjà appliqué les migrations Django avec le modèle utilisateur par défaut. Ne pointez pas la nouvelle version vers cette ancienne base : le changement vers `AUTH_USER_MODEL` nécessite une base fraîche ou un plan de migration de données explicite. Les mesures de l’ancienne table `Dht11` ne sont pas automatiquement copiées dans le nouveau modèle `Measurement`.
 
@@ -104,6 +104,11 @@ Autorisez le port 8000 dans le pare-feu Linux uniquement sur le réseau local de
 | Méthode | Adresse | Utilité |
 | --- | --- | --- |
 | POST | `http://127.0.0.1:8000/api/v1/ingest/measurements/` | Enregistrer une mesure avec `external_id`, `temperature`, `humidity` et `measured_at` |
+| GET | `http://127.0.0.1:8000/api/v1/incidents/` | Lister les incidents ouverts visibles; filtres `status`, `kind`, `refrigerator`, `from`, `to`, pagination `page`/`page_size` |
+| GET | `http://127.0.0.1:8000/api/v1/incidents/<uuid>/` | Consulter un incident et ses mesures déclenchante/résolutive et seuil |
+| GET | `http://127.0.0.1:8000/api/v1/incidents/<uuid>/timeline/` | Consulter l’ouverture, les accusés de lecture, commentaires et résolution |
+| POST | `http://127.0.0.1:8000/api/v1/notifications/<uuid>/acknowledgements/` | Accuser réception d’une notification envoyée (une fois par notification) |
+| POST | `http://127.0.0.1:8000/api/v1/notifications/<uuid>/comments/` | Ajouter un commentaire à une notification acquittée (champ JSON `body`) |
 | POST | `http://127.0.0.1:8000/api/post` | Adaptateur legacy : corps `temp`/`hum`, même service sécurisé |
 | GET | `http://127.0.0.1:8000/api/get` | Lire les anciennes mesures de la table `Dht11` au format `temp`/`hum`/`dt` |
 | GET | `http://127.0.0.1:8000/dashboard/` | Afficher le tableau de bord |
@@ -111,7 +116,27 @@ Autorisez le port 8000 dans le pare-feu Linux uniquement sur le réseau local de
 
 Le tableau de bord `/dashboard/` est une page statique de développement pendant la construction de l’API de monitoring; elle ne lance pas de requêtes répétées. Les mesures du capteur sont visibles dans `/admin/` sous **Monitoring → Measurements**. Le tableau de bord sera raccordé au nouveau modèle lors d’une tâche frontend/API ultérieure.
 
-Pour tester les seuils et le cycle d’incident sans attendre le capteur, un administrateur peut ouvrir `/admin/` → **Monitoring → Incidents** → **Simulate test reading**. Envoyez une température hors plage pour ouvrir un incident de test, puis une température dans la plage pour le résoudre. Les mesures et incidents simulés portent le marqueur **is test**; ils restent séparés des incidents réels et ne modifient pas le dernier contact du capteur.
+Pour tester les seuils et le cycle d’incident sans attendre le capteur, un administrateur peut ouvrir `/admin/` → **Monitoring → Incidents** → **Simulate test reading**. La première lecture hors plage ouvre un incident de test à `t=0`. Chaque lecture test suivante avance le même incident de 20 minutes simulées tout en gardant des horodatages de mesure croissants. Ainsi, la lecture 4 atteint `t=60` et ajoute le niveau 2; la lecture 7 atteint `t=120` et ajoute le niveau 3. Envoyez une lecture dans la plage pour tester les mises à jour finales de tous les niveaux atteints. Les mesures et incidents simulés portent le marqueur **is test**; ils restent séparés des incidents réels et ne modifient pas le dernier contact du capteur.
+
+Les routes d’incidents exigent une authentification humaine Django (session ou HTTP Basic; utiliser HTTPS hors développement). Les niveaux 1 et 2 voient uniquement les incidents ouverts; le niveau 3 et l’administrateur peuvent consulter l’historique résolu. Chaque notification Telegram envoyée possède son propre acquittement et sa propre fenêtre de 20 minutes. Les rappels suivants restent dus même si le précédent a été acquitté. Sans acquittement avant l’échéance, la notification apparaît comme **missed** dans la timeline. Un commentaire est associé à une notification acquittée. Tous les niveaux voient les notifications, acquittements et commentaires de la timeline d’un incident ouvert. Les incidents de test administrateur sont exclus de l’API opérateur.
+
+Le planificateur envoie le niveau 1 à l’ouverture puis toutes les 20 minutes; le niveau 2 commence à 60 minutes; le niveau 3 commence à 120 minutes. En plus, chaque nouvelle lecture chronologiquement plus récente reçue pendant un incident ouvert crée une notification pour chaque opérateur actif des niveaux déjà atteints. Une lecture qui résout l’incident envoie une mise à jour finale aux opérateurs déjà notifiés; elle ne déclenche pas un nouveau niveau au moment même de la résolution. Si une lecture et un rappel planifié arrivent dans la même minute, la mise à jour de lecture remplace le rappel pour éviter le doublon. Les lectures rejouées ou périmées ne créent pas de notification. Pour configurer Telegram, définir `TELEGRAM_BOT_TOKEN`, demander à chaque opérateur d’envoyer `/start` au bot, puis lancer `.venv/bin/python manage.py list_telegram_chat_ids`. Saisir les chat IDs affichés dans `/admin/` → **Accounts → Users**.
+
+Après chaque lecture simulée, lancez la commande ci-dessous pour envoyer les notifications de test en attente (ou configurez le planificateur); elle n’envoie aucune notification d’incident réel :
+
+```bash
+.venv/bin/python manage.py dispatch_incident_notifications --test-only
+```
+
+Le message Telegram porte le préfixe `[TEST]`. Pour tester le niveau 1, choisir un âge `0`; pour les niveaux 1 et 2, choisir `61`; pour les trois niveaux, choisir `121`. L’option `--test-only` ne planifie ni ne modifie les notifications réelles. Les routes API cachent les incidents test par défaut; ajouter `?include_test=true` pour les consulter et acquitter/commenter une notification test.
+
+En production ou développement avec de vraies notifications, exécuter la commande sans `--test-only` chaque minute avec cron ou un ordonnanceur équivalent :
+
+```cron
+* * * * * cd /chemin/vers/coldchain && .venv/bin/python manage.py dispatch_incident_notifications
+```
+
+La commande matérialise les rappels dus, envoie les notifications, réessaie les erreurs temporaires et marque les notifications envoyées sans acquittement comme manquées à l’échéance.
 
 Avant l’ingestion, créer dans `/admin/` un réfrigérateur, un capteur lié et une politique de seuil globale (ou spécifique). Puis générer un identifiant capteur à usage unique :
 
@@ -141,6 +166,6 @@ La base `db-v2.sqlite3` est créée localement lors de `migrate` et n’est pas 
 ## Sécurité
 
 - Ne pas committer `.env`, la base locale ou des identifiants Wi-Fi, e-mail, Telegram et API.
-- Cette fondation ne déclenche pas encore d’alertes e-mail ou Telegram.
+- Les alertes Telegram sont envoyées par la commande planifiée si le jeton et les chat IDs sont configurés. Les alertes e-mail ne sont pas implémentées.
 - `runserver` est le serveur de développement Django ; ne pas l’exposer à Internet ni l’utiliser en production.
 - Le dépôt contient actuellement des secrets dans un ancien commit Git. Le retrait du code ne supprime pas les valeurs de l’historique : révoquez/renouvelez immédiatement le mot de passe d’application Gmail et le jeton Telegram, puis nettoyez l’historique avant de publier ou partager le dépôt.

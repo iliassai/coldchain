@@ -97,13 +97,13 @@ classDiagram
     }
     class IncidentAcknowledgement {
       +id: UUID
-      +incident_id: UUID
+      +notification_id: UUID
       +user_id: UUID
       +acknowledged_at: datetime
     }
     class IncidentComment {
       +id: UUID
-      +incident_id: UUID
+      +notification_id: UUID
       +author_id: UUID
       +body: text
       +created_at: datetime
@@ -115,8 +115,10 @@ classDiagram
       +channel: Channel
       +escalation_level: int
       +scheduled_for: datetime
+      +acknowledgement_deadline: datetime
       +sent_at: datetime?
       +status: DeliveryStatus
+      +acknowledgement_status: AcknowledgementStatus
       +attempt_count: int
     }
     class PushDevice {
@@ -147,9 +149,9 @@ classDiagram
     Sensor "1" --> "0..*" DeviceCredential : authenticates
     Sensor "1" --> "0..*" Measurement : reports
     Refrigerator "1" --> "0..*" Incident : has
-    Incident "1" --> "0..*" IncidentAcknowledgement : has
-    Incident "1" --> "0..*" IncidentComment : has
     Incident "1" --> "0..*" NotificationDelivery : schedules
+    NotificationDelivery "1" --> "0..1" IncidentAcknowledgement : receives
+    NotificationDelivery "1" --> "0..*" IncidentComment : has
 ```
 
 `ThresholdPolicy.refrigerator_id = null` means the global policy. For a refrigerator, the most recent policy effective at the measurement time wins: refrigerator-specific first, otherwise global. Policies need an `effective_to` (or equivalent unambiguous version boundary) so a policy can be evaluated for historical readings; do not overwrite old policies. Ensure policy periods for the same scope do not overlap, define how a new policy takes effect (recommended: immediately at server time), and validate `min_temperature < max_temperature`. An active refrigerator must have an effective threshold before it accepts measurements; either require a global default before activation or reject ingestion with a recorded configuration error.
@@ -165,7 +167,7 @@ A threshold change is prospective: it does not rewrite past incidents or measure
 - Process each accepted measurement and its incident transition in one database transaction. Serialize incident state changes per refrigerator (for example, lock the refrigerator row) and add a database constraint allowing at most one open incident per refrigerator and incident kind. This prevents simultaneous sensor posts from creating duplicate open incidents. If independent sensors in one refrigerator can create independently tracked temperature incidents, change the uniqueness scope and requirement accordingly.
 - Define how delayed/out-of-order samples are handled. Recommended: persist valid delayed measurements for history, but only let a sample newer than the latest processed sample drive current incident state; otherwise a stale normal reading could close an incident triggered by a newer abnormal reading. If samples are processed by `measured_at`, define a bounded lateness window and recomputation policy.
 - `Incident.kind` should distinguish at least `TEMPERATURE_OUT_OF_RANGE` and `SENSOR_SILENT`. `status` starts as `OPEN`, then transitions to `RESOLVED`. Acknowledgement is a separate record and does not close or pause the incident.
-- Multiple acknowledgements may be useful to show which operators saw the incident and when; avoid a single mutable `acknowledged_by` field. Comments are separate immutable records.
+- An acknowledgement belongs to one delivered notification, not to the incident as a whole. Each notification-recipient pair can be acknowledged once. A later reminder gets its own acknowledgement window even if an earlier one was acknowledged. Comments attach to an acknowledged notification. Every operator who can view the incident can see notification, acknowledgement, missed, and comment history; only the notification recipient can acknowledge or comment on that row.
 - `NotificationDelivery` records every intended send, recipient, level, channel, scheduled time, provider result, retry, and failure. A unique key such as `(incident, recipient, channel, scheduled_for)` prevents duplicate sends after worker retries.
 - Audit events should be append-only at the application level. Record actor (or system), action, object, timestamp, and carefully selected before/after metadata. Do not store passwords, tokens, or other secrets in the audit payload.
 - Deactivate users, refrigerators, and sensors rather than deleting records referenced by measurements or audit events.
@@ -179,19 +181,21 @@ A threshold change is prospective: it does not rewrite past incidents or measure
 3. If a later valid measurement is within range, resolve the matching open temperature incident and store the resolving measurement and timestamp.
 4. Acknowledging an incident never changes this lifecycle and never stops reminders/escalation.
 
+Each sent notification has its own 20-minute acknowledgement window. If it remains unacknowledged at the next reminder boundary, record it as missed. Failed or unsent deliveries are not counted as missed. Resolving the incident cancels future sends and any still-open acknowledgement windows.
+
 **Decision to confirm:** the brief says the incident is resolved when temperature returns within range. This proposal follows that rule with one in-range measurement. If noisy sensors cause rapid open/resolve cycles, add a separately agreed hysteresis or consecutive-normal-measurements rule rather than silently changing behavior.
 
 ### Escalation timeline
 
 - Level 1 is eligible at incident start (`t=0`), level 2 at `t=1h`, and level 3 at `t=2h` while the incident remains open.
 - Each reached level is reminded every 20 minutes while the incident remains open. Example: at `t=80m`, level 1 has sends due at 0, 20, 40, 60, 80 minutes; level 2 at 60 and 80 minutes.
-- Acknowledgement is recorded, but does not suppress due notifications or escalation.
+- Acknowledgement is recorded per recipient notification, but does not suppress later reminders or escalation.
 - If the incident resolves before a scheduled send, cancel/skip unsent deliveries. Already sent messages remain in the delivery history.
 - Store explicit scheduled delivery rows (or an equivalent durable schedule) and make send jobs idempotent. Do not depend on an in-memory timer or a request process staying alive.
 - Define a stable schedule anchor as `Incident.started_at`; due times are `started_at + level_offset + n * 20 minutes`, where `n >= 0` and `level_offset` is 0, 60, or 120 minutes. All times are UTC. If a worker is late, send only the most recent due reminder per level and mark older missed slots skipped; do not blast every missed historical reminder. Resume the normal cadence after that. The acceptance scenario assumes a healthy scheduler and should assert the stated counts at `t=80m` and `t=2h`.
-- Snapshot each delivery's intended recipient, escalation level, and channel when scheduling it. A role change or user deactivation must not silently rewrite the audit history; define whether future unsent deliveries are canceled/reassigned when recipients change.
-- Define recipient selection per role and deployment. If there are multiple users at a level, the default proposal is to notify every active user in that level; the brief does not specify this.
-- If a push provider is temporarily unavailable, retry with bounded backoff and record each result. Telegram can be configured as a fallback channel. Provider failure must not erase the scheduled delivery record.
+- Snapshot each delivery's intended recipient, Telegram chat ID, escalation level, and channel when scheduling it. A role change or user deactivation must not silently rewrite the delivery history.
+- Notify every active user in the reached operator level. Admin users are not included in the current operator schedule.
+- Telegram is the current delivery channel. If Telegram is temporarily unavailable, retry with bounded backoff and record each result. Provider failure must not erase the scheduled delivery record. An ambiguous timeout may cause an at-least-once duplicate send.
 
 ### Silent sensor
 
@@ -267,9 +271,11 @@ During migration, `/api/post` accepts the historical `temp`/`hum` body as an ada
 | GET | `/incidents/` | List open incidents by default. Level 1/2 can see open incidents only; level 3/admin may query resolved history. Filter by `status`, `kind`, `refrigerator`, `from`, `to`. |
 | GET | `/incidents/{id}/` | Incident detail including trigger/resolution data and threshold snapshot. Level 1/2 may access open incidents only; level 3/admin may access history. |
 | GET | `/incidents/{id}/timeline/` | Chronological acknowledgements, comments, notifications, and state changes, with the same incident visibility rules. |
-| POST | `/incidents/{id}/acknowledgements/` | Acknowledge an open incident; operator level 1/2/3 and admin. Not idempotent by default unless duplicate acknowledgement is explicitly defined. |
-| POST | `/incidents/{id}/comments/` | Add a comment; operator level 1/2/3 and admin. |
+| POST | `/notifications/{id}/acknowledgements/` | Acknowledge one sent notification addressed to the current operator; retry returns that notification's existing acknowledgement. |
+| POST | `/notifications/{id}/comments/` | Add one or more comments to a notification after acknowledging it; operator levels 1/2/3. |
 | POST | `/incidents/{id}/resolve/` | **Not exposed for normal users** if resolution is based on sensor data. Reserve for a separately approved administrative correction workflow, with reason and audit event. |
+
+Test incidents are hidden by default from operator APIs. An explicit `include_test=true` query parameter exposes them for an end-to-end test run; test Telegram sends require the dispatch command's `--test-only` option and carry a `[TEST]` prefix.
 
 ### Notifications, audit, and exports
 
@@ -292,7 +298,7 @@ Legacy `/api/get` and `/api/post` can remain during device migration, but should
 | --- | --- | --- | --- | --- |
 | View monitoring and open incidents | Yes | Yes | Yes | Yes |
 | Acknowledge and comment | Yes | Yes | Yes | Yes |
-| Receive escalation notifications | Optional/configured | From `t=0` | From `t=1h` | From `t=2h` |
+| Receive escalation notifications | No | From `t=0` | From `t=1h` | From `t=2h` |
 | View historical incident/measurement data | Yes | No per brief | No per brief | Yes |
 | Export CSV | Yes | No | No | Yes |
 | Configure temperature thresholds | Yes | No | No | Yes |
@@ -312,12 +318,13 @@ ESP8266/sensor --HTTPS--> Django REST API --transaction--> PostgreSQL
                                          |
                                   worker + scheduler
                                    /             \
-                              Push provider    Telegram fallback
+                              Telegram         Push provider
 ```
 
 - **Database:** SQLite is fine for local learning/prototyping. Use PostgreSQL for concurrent ingestion, production, and reliable transactional scheduling.
 - **Background work:** use a durable worker and scheduler (for example Celery with Redis, or a database-backed alternative). A periodic job checks silent sensors and due notifications; task execution must be idempotent. Persist delivery intent in the database before attempting provider calls. Use a transactional outbox or `transaction.on_commit()` handoff so a committed incident cannot lose its initial notification if queue publication fails. Provider timeouts can leave delivery outcome ambiguous, so delivery is at-least-once unless the provider supports idempotency keys.
-- **Push:** mobile push generally goes through platform push services. A push is best-effort; the app should fetch current incident state from the API when opened. Telegram can be a fallback configured per deployment/user policy.
+- **Telegram:** current notification channel. Store a per-user chat ID and snapshot the destination with each delivery.
+- **Push:** mobile push may be added later through platform push services. A push is best-effort; the app should fetch current incident state from the API when opened.
 - **Web:** Django REST API serves the web frontend and mobile client. Do not make either client connect directly to the database.
 - **Observability:** structured logs with request/correlation IDs, worker failure visibility, delivery metrics, and alerts for queue backlog or repeated provider failures. Exclude credentials and sensitive tokens from logs.
 - **Operations:** environment-based secrets, HTTPS reverse proxy, backups and restore procedure, database migrations, log retention, and rotation/revocation for sensor and push credentials.
@@ -327,20 +334,19 @@ ESP8266/sensor --HTTPS--> Django REST API --transaction--> PostgreSQL
 1. Add custom user/roles, refrigerator, sensor, threshold, and measurement models; decide SQLite prototype versus PostgreSQL target.
 2. Implement authenticated device ingestion and idempotency; adapt the current `/api/post` logic to shared services.
 3. Implement threshold resolution and temperature incident open/resolve transitions.
-4. Add incident list/detail/timeline, acknowledgements, comments, and audit events with permissions.
+4. Add incident list/detail/timeline, notification-specific acknowledgements, comments, and permissions.
 5. Add durable notification scheduling, retries, delivery records, and the level 1/2/3 timing rules.
 6. Add dashboard query endpoints, bounded history filters, and role-restricted CSV export.
-7. Add push token registration and native push delivery; add Telegram fallback if required.
+7. Add push token registration and native push delivery if required; Telegram is the current notification channel.
 8. Add silent-sensor incidents only after the pending requirement and timeout are confirmed.
 
 ## 11. Decisions to confirm before implementation
 
 1. Is one in-range measurement enough to resolve a temperature incident, as written, or should resolution use hysteresis/consecutive readings?
 2. Is silent-sensor detection included, and is the threshold exactly 40 minutes from the last received measurement?
-3. If multiple users share an operator level, notify all of them or only an assigned/on-call person?
-4. Is there one push target (Android, iOS, or both), and which provider is acceptable? The document calls the app native but does not select a platform.
-5. Should level 3 manage refrigerators/sensors, or only thresholds and history? This proposal allows it to manage device metadata, pending confirmation.
-6. Can an incident be manually corrected/closed by an administrator, or must every resolution come from a sensor measurement?
-7. Is humidity only stored and graphed, or should it also have configurable limits and incidents?
-8. What retention period is required for raw measurements, audit events, and notification provider responses?
-9. Which deployment target and expected number of refrigerators/sensors/users should inform database and queue sizing?
+3. Is there one push target (Android, iOS, or both), and which provider is acceptable? The document calls the app native but does not select a platform.
+4. Should level 3 manage refrigerators/sensors, or only thresholds and history? This proposal allows it to manage device metadata, pending confirmation.
+5. Can an incident be manually corrected/closed by an administrator, or must every resolution come from a sensor measurement?
+6. Is humidity only stored and graphed, or should it also have configurable limits and incidents?
+7. What retention period is required for raw measurements, audit events, and notification provider responses?
+8. Which deployment target and expected number of refrigerators/sensors/users should inform database and queue sizing?

@@ -1,6 +1,6 @@
 # Backend implementation plan
 
-**Status:** Foundation and temperature incident lifecycle implemented; APIs and audit remain
+**Status:** Foundation, temperature lifecycle, operator workflow, and Telegram escalation implemented; generic audit remains
 **Architecture reference:** [Backend architecture](backend-architecture.md)
 
 This plan turns the backend proposal into staged, reviewable work. The first foundation is implemented on the branch below; see [progress checkpoint](progress.md) for the verified state and checkpoint commit.
@@ -31,6 +31,10 @@ Implemented on the active branch: incidents are created/resolved atomically with
 >
 > Add focused tests for low/high excursions, inclusive boundaries, resolution, repeated abnormal readings, stale samples, idempotent replay, refrigerator-specific thresholds, and concurrent duplicate prevention. Do not add acknowledgements/comments, audit, notifications/escalation, push, CSV, or frontend work. Preserve both ingestion endpoints. Run project checks/tests and report migrations, changed files, test results, and unresolved decisions.
 
+### Completed task: operator incident workflow
+
+Implemented paginated incident list, detail and timeline APIs, role-filtered access to resolved history, notification-specific acknowledgements, and comments attached to an acknowledged notification. Telegram reminders are persisted and delivered by the scheduled management command. Level 1/2 see open incidents only, while level 3/admin can view history. See [progress.md](progress.md) for the exact cadence, migrations, and verification.
+
 ## Work breakdown
 
 Keep each task independently reviewable. The tasks can be separate commits or follow-up Agent assignments on the same branch.
@@ -39,7 +43,7 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 
 - Confirm the target database for the implementation environment: SQLite can remain for local development; use PostgreSQL for concurrency-sensitive integration/production validation.
 - Select authentication packages and token revocation behavior for the mobile client.
-- Confirm email invitation/password setup, global threshold bootstrap, and whether all active operators at each level are recipients.
+- Confirm email invitation/password setup and global threshold bootstrap. Notification recipients are all active users at each reached operator level; Telegram is the selected delivery channel.
 - Pin required dependencies in `requirements.txt` only when the corresponding feature is implemented.
 
 ### 1. Foundation, domain models, and ingestion
@@ -51,22 +55,22 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 - Route the existing `/api/post` endpoint through the same service during migration; preserve a compatibility path for current device payloads.
 - Add a documented data migration or export/import path for existing `Dht11` rows.
 
-### 2. Incident lifecycle and audit
+### 2. Incident lifecycle, operator workflow, and audit
 
 - Add incident, acknowledgement, comment, and audit event models.
 - Implement atomic incident transitions from chronologically newer measurements.
 - Add database/application protection against duplicate open incidents under concurrent ingestion.
-- Implement role-filtered incident list/detail/timeline endpoints and operator acknowledgement/comment actions.
-- Record state transitions, threshold edits, account changes, and operator actions in the audit history.
+- [x] Implement role-filtered incident list/detail/timeline endpoints and operator acknowledgement/comment actions.
+- Record system state transitions, threshold edits, account changes, and operator actions in the generic audit history. Acknowledgements and comments are themselves immutable action records; generic audit events remain future work.
 
 ### 3. Durable escalation and notification delivery
 
-- Add notification delivery records and the durable worker/scheduler configuration.
-- Implement level 1 at incident start, level 2 at 1 hour, and level 3 at 2 hours; repeat every 20 minutes while the incident is open.
-- Ensure acknowledgement does not suppress reminders or escalation.
-- Persist delivery intent before sending; add retries, cancellation of unsent deliveries on resolution, and delivery result tracking.
-- Implement a notification adapter interface, then add the agreed push provider and Telegram fallback if required.
-- Define and implement behavior for worker downtime, recipient role changes, and ambiguous provider timeouts.
+- [x] Add per-recipient notification records and a scheduled management command.
+- [x] Implement level 1 at incident start, level 2 at 1 hour, and level 3 at 2 hours; repeat every 20 minutes while the incident is open.
+- [x] Keep each notification's acknowledgement window independent and mark sent, unacknowledged records as missed at the deadline.
+- [x] Persist delivery intent before sending; retry temporary errors, cancel pending work on incident resolution, and record delivery results.
+- [x] Deliver through Telegram using a per-user chat ID configured in Django admin.
+- Define behavior for recipient role changes and ambiguous Telegram timeouts; retries can duplicate a message if Telegram accepted a request but its response was lost.
 
 ### 4. Monitoring, history, and exports
 

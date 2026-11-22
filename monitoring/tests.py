@@ -1,4 +1,6 @@
 from datetime import timedelta
+import uuid
+from unittest.mock import Mock
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
@@ -6,8 +8,20 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
+from django.test import override_settings
 
-from .models import Incident, Measurement, Refrigerator, Sensor, SensorCredential, ThresholdPolicy
+from .models import (
+    Incident,
+    IncidentAcknowledgement,
+    IncidentComment,
+    IncidentNotification,
+    Measurement,
+    Refrigerator,
+    Sensor,
+    SensorCredential,
+    ThresholdPolicy,
+)
+from .notification_service import _notification_text, dispatch_incident_notifications
 from .services import record_measurement
 
 
@@ -311,11 +325,19 @@ class AdminIncidentSimulationTests(MonitoringFactoryMixin, TestCase):
         self.admin = get_user_model().objects.create_superuser("admin@example.com", "test-password")
         self.client.force_login(self.admin)
         self.url = "/admin/monitoring/incident/simulate-reading/"
+        for role in ("OPERATOR_1", "OPERATOR_2", "OPERATOR_3"):
+            get_user_model().objects.create_user(
+                f"{role.lower()}@example.com", "test-password", role=role, telegram_chat_id=f"chat-{role[-1]}"
+            )
 
     def post_temperature(self, temperature):
         return self.client.post(
             self.url,
-            {"sensor": str(self.sensor.pk), "temperature": str(temperature), "humidity": "50"},
+            {
+                "sensor": str(self.sensor.pk),
+                "temperature": str(temperature),
+                "humidity": "50",
+            },
         )
 
     def test_admin_can_open_and_resolve_isolated_test_incident(self):
@@ -345,6 +367,57 @@ class AdminIncidentSimulationTests(MonitoringFactoryMixin, TestCase):
         self.sensor.refresh_from_db()
         self.assertEqual(self.sensor.last_seen_at, live_last_seen)
 
+    def test_open_test_incident_can_advance_through_reading_escalations(self):
+        self.post_temperature(9)
+        incident = Incident.objects.get(is_test=True, status=Incident.Status.OPEN)
+
+        expected_levels = ([1], [1], [1, 2], [1, 2], [1, 2], [1, 2, 3])
+        previous_measurement_time = incident.trigger_measurement.measured_at
+        for levels in expected_levels:
+            response = self.post_temperature(9)
+            self.assertEqual(response.status_code, 302)
+            reading = Measurement.objects.filter(is_test=True).latest("received_at")
+            self.assertGreater(reading.measured_at, previous_measurement_time)
+            previous_measurement_time = reading.measured_at
+            self.assertEqual(
+                list(
+                    IncidentNotification.objects.filter(measurement=reading)
+                    .order_by("escalation_level")
+                    .values_list("escalation_level", flat=True)
+                ),
+                levels,
+            )
+
+        resolved = self.post_temperature(4)
+        self.assertEqual(resolved.status_code, 302)
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, Incident.Status.RESOLVED)
+        final_reading = incident.resolution_measurement
+        self.assertEqual(
+            list(
+                IncidentNotification.objects.filter(measurement=final_reading)
+                .order_by("escalation_level")
+                .values_list("escalation_level", flat=True)
+            ),
+            [1, 2, 3],
+        )
+
+    def test_resolving_at_level_two_boundary_does_not_start_level_two_escalation(self):
+        self.post_temperature(9)
+        self.post_temperature(9)
+        self.post_temperature(9)
+        self.post_temperature(4)
+
+        incident = Incident.objects.get(is_test=True)
+        self.assertEqual(incident.status, Incident.Status.RESOLVED)
+        final_notifications = IncidentNotification.objects.filter(
+            measurement=incident.resolution_measurement
+        )
+        self.assertEqual(
+            set(final_notifications.values_list("escalation_level", flat=True)),
+            {1},
+        )
+
     def test_simulation_page_is_admin_only(self):
         self.client.logout()
         anonymous = self.client.get(self.url)
@@ -356,3 +429,502 @@ class AdminIncidentSimulationTests(MonitoringFactoryMixin, TestCase):
         self.client.force_login(staff)
         denied = self.client.get(self.url)
         self.assertEqual(denied.status_code, 403)
+
+    def test_test_only_dispatch_follows_reading_count_without_touching_live_incidents(self):
+        record_measurement(
+            sensor_id=self.sensor.pk,
+            external_id="older-test-run-reading",
+            temperature=4,
+            measured_at=timezone.now(),
+            is_test=True,
+            test_run_id=uuid.uuid4(),
+        )
+        response = self.post_temperature(9)
+        self.assertEqual(response.status_code, 302)
+        incident = Incident.objects.get(is_test=True)
+        self.assertEqual(incident.trigger_measurement.temperature, 9)
+        sender = Mock()
+        for index in range(7):
+            dispatch_incident_notifications(now=timezone.now(), sender=sender, test_only=True)
+            if index < 6:
+                self.post_temperature(9)
+        notifications = IncidentNotification.objects.filter(incident=incident).order_by(
+            "escalation_level", "scheduled_for"
+        )
+        reading_notifications = notifications.filter(
+            trigger_type=IncidentNotification.TriggerType.MEASUREMENT
+        )
+        self.assertEqual(set(reading_notifications.values_list("escalation_level", flat=True)), {1, 2, 3})
+        self.assertEqual(
+            set(notifications.filter(trigger_type=IncidentNotification.TriggerType.SCHEDULED)
+                .values_list("escalation_level", flat=True)),
+            {1},
+        )
+        self.assertTrue(all(notification.delivery_status == IncidentNotification.DeliveryStatus.SENT
+                            for notification in notifications))
+        self.assertGreaterEqual(sender.call_count, 7)
+        self.assertTrue(all(_notification_text(call.args[0]).startswith("[TEST]")
+                            for call in sender.call_args_list))
+        self.assertFalse(IncidentNotification.objects.filter(incident__is_test=False).exists())
+
+        operator = get_user_model().objects.get(role="OPERATOR_1")
+        api_client = APIClient()
+        api_client.force_authenticate(user=operator)
+        self.assertEqual(api_client.get("/api/v1/incidents/").data["count"], 0)
+        test_list = api_client.get("/api/v1/incidents/?include_test=true")
+        self.assertEqual(test_list.status_code, 200)
+        self.assertEqual(test_list.data["results"][0]["is_test"], True)
+
+        notification = notifications.filter(recipient=operator).first()
+        ack = api_client.post(
+            f"/api/v1/notifications/{notification.pk}/acknowledgements/?include_test=true", {}, format="json"
+        )
+        comment = api_client.post(
+            f"/api/v1/notifications/{notification.pk}/comments/?include_test=true",
+            {"body": "Test notification received."},
+            format="json",
+        )
+        timeline = api_client.get(
+            f"/api/v1/incidents/{incident.pk}/timeline/?include_test=true"
+        )
+        self.assertEqual(ack.status_code, 201)
+        self.assertEqual(comment.status_code, 201)
+        self.assertEqual(timeline.status_code, 200)
+        self.assertTrue(any(event["type"] == "acknowledged" for event in timeline.data["events"]))
+
+
+class IncidentOperatorAPITests(MonitoringFactoryMixin, TestCase):
+    def setUp(self):
+        self.fridge, self.sensor, self.policy = self.make_sensor()
+        self.open_incident = self.make_incident("open-sample", Incident.Status.OPEN)
+        self.resolved_incident = self.make_incident("resolved-sample", Incident.Status.RESOLVED)
+        self.client = APIClient()
+        self.level1 = self.make_user("operator1@example.com", "OPERATOR_1")
+        self.first_notification = self.make_notification(
+            self.open_incident, self.level1, scheduled_for=timezone.now()
+        )
+
+    def make_incident(self, external_id, state, *, is_test=False):
+        started_at = timezone.now() - timedelta(hours=2)
+        trigger = Measurement.objects.create(
+            sensor=self.sensor,
+            threshold_policy=self.policy,
+            external_id=external_id,
+            temperature=9,
+            humidity=50,
+            measured_at=started_at,
+        )
+        resolution = None
+        resolved_at = None
+        if state == Incident.Status.RESOLVED:
+            resolved_at = started_at + timedelta(minutes=10)
+            resolution = Measurement.objects.create(
+                sensor=self.sensor,
+                threshold_policy=self.policy,
+                external_id=f"{external_id}-resolution",
+                temperature=4,
+                humidity=50,
+                measured_at=resolved_at,
+            )
+        return Incident.objects.create(
+            refrigerator=self.fridge,
+            sensor=self.sensor,
+            status=state,
+            started_at=started_at,
+            resolved_at=resolved_at,
+            trigger_measurement=trigger,
+            resolution_measurement=resolution,
+            threshold_policy=self.policy,
+            is_test=is_test,
+        )
+
+    def authenticate_as(self, role):
+        user = get_user_model().objects.create_user(
+            f"{role.lower()}@example.com", "test-password", role=role
+        )
+        self.client.force_authenticate(user=user)
+        return user
+
+    def make_user(self, email, role):
+        return get_user_model().objects.create_user(email, "test-password", role=role, telegram_chat_id="123")
+
+    def make_notification(self, incident, recipient, *, scheduled_for=None, sent=True):
+        scheduled_for = scheduled_for or incident.started_at
+        return IncidentNotification.objects.create(
+            incident=incident,
+            recipient=recipient,
+            escalation_level=int(recipient.role[-1]),
+            scheduled_for=scheduled_for,
+            acknowledgement_deadline=scheduled_for + timedelta(minutes=20),
+            delivery_status=(
+                IncidentNotification.DeliveryStatus.SENT if sent else IncidentNotification.DeliveryStatus.SCHEDULED
+            ),
+            acknowledgement_status=(
+                IncidentNotification.AcknowledgementStatus.PENDING if sent
+                else IncidentNotification.AcknowledgementStatus.NOT_SENT
+            ),
+            sent_at=scheduled_for if sent else None,
+        )
+
+    def test_roles_can_only_view_history_at_level_three_or_admin(self):
+        for role in ("OPERATOR_1", "OPERATOR_2"):
+            with self.subTest(role=role):
+                self.authenticate_as(role)
+                listing = self.client.get("/api/v1/incidents/")
+                self.assertEqual(listing.status_code, 200)
+                self.assertEqual([row["id"] for row in listing.data["results"]], [str(self.open_incident.pk)])
+                self.assertEqual(
+                    self.client.get(f"/api/v1/incidents/?status=RESOLVED").status_code,
+                    403,
+                )
+                self.assertEqual(
+                    self.client.get(f"/api/v1/incidents/{self.resolved_incident.pk}/").status_code,
+                    404,
+                )
+                self.client.force_authenticate(user=None)
+
+        for role in ("OPERATOR_3", "ADMIN"):
+            with self.subTest(role=role):
+                self.authenticate_as(role)
+                listing = self.client.get("/api/v1/incidents/?status=RESOLVED")
+                self.assertEqual(listing.status_code, 200)
+                self.assertEqual([row["id"] for row in listing.data["results"]], [str(self.resolved_incident.pk)])
+                self.assertEqual(
+                    self.client.get(f"/api/v1/incidents/{self.resolved_incident.pk}/").status_code,
+                    200,
+                )
+                self.client.force_authenticate(user=None)
+
+    def test_each_notification_gets_its_own_ack_and_comment_and_timeline_is_shared(self):
+        user = self.level1
+        self.client.force_authenticate(user=user)
+        second_notification = self.make_notification(
+            self.open_incident, user, scheduled_for=self.first_notification.scheduled_for + timedelta(minutes=20)
+        )
+        ack_url = f"/api/v1/notifications/{self.first_notification.pk}/acknowledgements/"
+        first_ack = self.client.post(ack_url, {}, format="json")
+        replay = self.client.post(ack_url, {}, format="json")
+        self.assertEqual(first_ack.status_code, 201)
+        self.assertEqual(replay.status_code, 200)
+        second_ack = self.client.post(
+            f"/api/v1/notifications/{second_notification.pk}/acknowledgements/", {}, format="json"
+        )
+        self.assertEqual(second_ack.status_code, 201)
+        self.assertEqual(IncidentAcknowledgement.objects.filter(notification__incident=self.open_incident).count(), 2)
+        self.assertEqual(first_ack.data["user"]["id"], user.pk)
+
+        comment_response = self.client.post(
+            f"/api/v1/notifications/{self.first_notification.pk}/comments/",
+            {"body": "  Checking the refrigerator.  "},
+            format="json",
+        )
+        self.assertEqual(comment_response.status_code, 201)
+        self.assertEqual(comment_response.data["body"], "Checking the refrigerator.")
+        self.assertEqual(IncidentComment.objects.filter(notification__incident=self.open_incident).count(), 1)
+        timeline = self.client.get(f"/api/v1/incidents/{self.open_incident.pk}/timeline/")
+        self.assertEqual(timeline.status_code, 200)
+        events = timeline.data["events"]
+        self.assertEqual(sum(event["type"] == "notification" for event in events), 2)
+        self.assertEqual(sum(event["type"] == "acknowledged" for event in events), 2)
+        self.assertEqual(sum(event["type"] == "commented" for event in events), 1)
+        self.assertEqual(events[0]["type"], "opened")
+        other_level = self.make_user("operator2@example.com", "OPERATOR_2")
+        self.client.force_authenticate(user=other_level)
+        shared_timeline = self.client.get(f"/api/v1/incidents/{self.open_incident.pk}/timeline/")
+        self.assertEqual(shared_timeline.status_code, 200)
+        self.assertTrue(any(
+            event["type"] == "commented" and event["data"]["body"] == "Checking the refrigerator."
+            for event in shared_timeline.data["events"]
+        ))
+        self.open_incident.refresh_from_db()
+        self.assertEqual(self.open_incident.status, Incident.Status.OPEN)
+
+    def test_ack_requires_sent_notification_and_comment_requires_ack(self):
+        self.client.force_authenticate(user=self.level1)
+        unsent = self.make_notification(self.open_incident, self.level1, scheduled_for=timezone.now(), sent=False)
+        unsent_ack = self.client.post(f"/api/v1/notifications/{unsent.pk}/acknowledgements/", {}, format="json")
+        no_ack_comment = self.client.post(
+            f"/api/v1/notifications/{unsent.pk}/comments/", {"body": "Not acknowledged"}, format="json"
+        )
+        blank_comment = self.client.post(
+            f"/api/v1/notifications/{self.first_notification.pk}/comments/", {"body": "  "}, format="json"
+        )
+        self.assertEqual(unsent_ack.status_code, 409)
+        self.assertEqual(no_ack_comment.status_code, 409)
+        self.assertEqual(blank_comment.status_code, 400)
+
+        expired = self.make_notification(
+            self.open_incident,
+            self.level1,
+            scheduled_for=timezone.now() - timedelta(minutes=21),
+        )
+        expired_ack = self.client.post(
+            f"/api/v1/notifications/{expired.pk}/acknowledgements/", {}, format="json"
+        )
+        self.assertEqual(expired_ack.status_code, 409)
+        expired.refresh_from_db()
+        self.assertEqual(expired.acknowledgement_status, IncidentNotification.AcknowledgementStatus.MISSED)
+
+    def test_only_notification_recipient_can_ack_or_comment(self):
+        other_operator = self.make_user("other@example.com", "OPERATOR_1")
+        self.client.force_authenticate(user=other_operator)
+        ack = self.client.post(
+            f"/api/v1/notifications/{self.first_notification.pk}/acknowledgements/", {}, format="json"
+        )
+        self.assertEqual(ack.status_code, 403)
+
+    def test_sensor_credentials_and_anonymous_users_cannot_access_operator_endpoints(self):
+        anonymous = self.client.get("/api/v1/incidents/")
+        self.assertEqual(anonymous.status_code, 403)
+
+        sensor_client, _credential = self.authenticated_client(self.sensor)
+        response = sensor_client.get("/api/v1/incidents/")
+        self.assertEqual(response.status_code, 403)
+
+    def test_test_incidents_are_hidden_from_operator_api(self):
+        test_incident = self.make_incident("test-sample", Incident.Status.OPEN, is_test=True)
+        self.authenticate_as("ADMIN")
+        response = self.client.get("/api/v1/incidents/")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(str(test_incident.pk), [row["id"] for row in response.data["results"]])
+
+
+@override_settings(SENSOR_MAX_FUTURE_SKEW_SECONDS=7200)
+class IncidentNotificationScheduleTests(MonitoringFactoryMixin, TestCase):
+    def setUp(self):
+        self.fridge, self.sensor, self.policy = self.make_sensor()
+        self.started_at = timezone.now().replace(microsecond=0)
+        self.trigger = Measurement.objects.create(
+            sensor=self.sensor,
+            threshold_policy=self.policy,
+            external_id="notification-trigger",
+            temperature=9,
+            humidity=50,
+            measured_at=self.started_at,
+        )
+        self.incident = Incident.objects.create(
+            refrigerator=self.fridge,
+            sensor=self.sensor,
+            started_at=self.started_at,
+            trigger_measurement=self.trigger,
+            threshold_policy=self.policy,
+        )
+        self.level_users = {
+            role: get_user_model().objects.create_user(
+                f"{role.lower()}@example.com",
+                "test-password",
+                role=role,
+                telegram_chat_id=f"chat-{role[-1]}",
+            )
+            for role in ("OPERATOR_1", "OPERATOR_2", "OPERATOR_3")
+        }
+        self.second_level1 = get_user_model().objects.create_user(
+            "second-level1@example.com",
+            "test-password",
+            role="OPERATOR_1",
+            telegram_chat_id="chat-level1-second",
+        )
+        self.sender = Mock()
+
+    def dispatch_at(self, minutes):
+        return dispatch_incident_notifications(
+            now=self.started_at + timedelta(minutes=minutes),
+            sender=self.sender,
+        )
+
+    def test_level_cadence_and_unacknowledged_reminders_become_missed(self):
+        self.dispatch_at(0)
+        self.dispatch_at(20)
+        self.dispatch_at(20)
+        self.dispatch_at(60)
+        self.dispatch_at(120)
+
+        notifications = IncidentNotification.objects.filter(incident=self.incident)
+        self.assertEqual(notifications.count(), 11)
+        self.assertEqual(notifications.filter(escalation_level=1).count(), 8)
+        self.assertEqual(
+            set(notifications.filter(escalation_level=1).values_list("scheduled_for", flat=True)),
+            {self.started_at + timedelta(minutes=minutes) for minutes in (0, 20, 60, 120)},
+        )
+        self.assertEqual(notifications.filter(escalation_level=2).count(), 2)
+        self.assertEqual(notifications.filter(escalation_level=3).count(), 1)
+        self.assertEqual(
+            list(notifications.filter(escalation_level=2).values_list("scheduled_for", flat=True)),
+            [self.started_at + timedelta(minutes=minutes) for minutes in (60, 120)],
+        )
+        self.assertEqual(
+            list(notifications.filter(escalation_level=3).values_list("scheduled_for", flat=True)),
+            [self.started_at + timedelta(minutes=120)],
+        )
+        first = notifications.get(recipient=self.level_users["OPERATOR_1"], scheduled_for=self.started_at)
+        self.assertEqual(first.destination, "chat-1")
+        self.assertEqual(first.acknowledgement_status, IncidentNotification.AcknowledgementStatus.MISSED)
+        self.assertIsNotNone(first.missed_at)
+        self.assertEqual(first.delivery_status, IncidentNotification.DeliveryStatus.SENT)
+        self.assertEqual(self.sender.call_count, 11)
+        self.assertIn("scheduled reminder", _notification_text(first).lower())
+        self.assertIn("Latest reading: 9.00 °C", _notification_text(first))
+
+    def test_reading_update_coalesces_with_reminder_due_at_the_same_time(self):
+        self.incident.started_at = timezone.now() - timedelta(minutes=20)
+        self.incident.save(update_fields=("started_at",))
+        reminder_time = timezone.now()
+        scheduled_reminders = [
+            IncidentNotification.objects.create(
+                incident=self.incident,
+                recipient=recipient,
+                escalation_level=IncidentNotification.Level.OPERATOR_1,
+                scheduled_for=reminder_time,
+                acknowledgement_deadline=reminder_time + timedelta(minutes=20),
+                destination=recipient.telegram_chat_id,
+            )
+            for recipient in (self.level_users["OPERATOR_1"], self.second_level1)
+        ]
+        reading, _ = record_measurement(
+            sensor_id=self.sensor.pk,
+            external_id="notification-coincident-reading",
+            temperature=9,
+            measured_at=timezone.now(),
+        )
+
+        results = dispatch_incident_notifications(now=timezone.now(), sender=self.sender)
+
+        reading_notifications = IncidentNotification.objects.filter(measurement=reading)
+        self.assertEqual(reading_notifications.count(), 2)
+        for reminder in scheduled_reminders:
+            reminder.refresh_from_db()
+            self.assertEqual(reminder.delivery_status, IncidentNotification.DeliveryStatus.CANCELLED)
+        self.assertFalse(
+            IncidentNotification.objects.filter(
+                incident=self.incident,
+                trigger_type=IncidentNotification.TriggerType.SCHEDULED,
+                delivery_status=IncidentNotification.DeliveryStatus.SCHEDULED,
+            ).exists()
+        )
+        self.assertEqual(results["sent"], 2)
+        self.assertEqual(self.sender.call_count, 2)
+
+    def test_acknowledging_one_notification_does_not_suppress_the_next_reminder(self):
+        self.dispatch_at(0)
+        first = IncidentNotification.objects.get(incident=self.incident, recipient=self.level_users["OPERATOR_1"])
+        client = APIClient()
+        client.force_authenticate(user=self.level_users["OPERATOR_1"])
+        response = client.post(
+            f"/api/v1/notifications/{first.pk}/acknowledgements/", {}, format="json"
+        )
+        self.assertEqual(response.status_code, 201)
+
+        self.dispatch_at(20)
+        reminders = IncidentNotification.objects.filter(
+            incident=self.incident, recipient=self.level_users["OPERATOR_1"]
+        ).order_by("scheduled_for")
+        self.assertEqual(reminders.count(), 2)
+        self.assertEqual(
+            reminders[0].acknowledgement_status,
+            IncidentNotification.AcknowledgementStatus.ACKNOWLEDGED,
+        )
+        self.assertEqual(
+            reminders[1].acknowledgement_status,
+            IncidentNotification.AcknowledgementStatus.PENDING,
+        )
+
+    def test_failed_telegram_send_retries_and_success_sets_ack_window(self):
+        self.sender.side_effect = [RuntimeError("provider unavailable"), None, None]
+        self.dispatch_at(0)
+        notification = IncidentNotification.objects.get(incident=self.incident, recipient=self.level_users["OPERATOR_1"])
+        self.assertEqual(notification.delivery_status, IncidentNotification.DeliveryStatus.SCHEDULED)
+        self.assertEqual(notification.attempt_count, 1)
+        self.assertEqual(notification.acknowledgement_status, IncidentNotification.AcknowledgementStatus.NOT_SENT)
+
+        self.dispatch_at(1)
+        notification.refresh_from_db()
+        self.assertEqual(notification.delivery_status, IncidentNotification.DeliveryStatus.SENT)
+        self.assertEqual(notification.acknowledgement_status, IncidentNotification.AcknowledgementStatus.PENDING)
+        self.assertEqual(notification.attempt_count, 2)
+        self.assertEqual(notification.sent_at, self.started_at + timedelta(minutes=1))
+
+    def test_resolving_incident_cancels_undelivered_and_pending_acknowledgements(self):
+        self.dispatch_at(0)
+        notification = IncidentNotification.objects.get(incident=self.incident, recipient=self.level_users["OPERATOR_1"])
+        record_measurement(
+            sensor_id=self.sensor.pk,
+            external_id="notification-resolving-reading",
+            temperature=4,
+            humidity=50,
+            measured_at=timezone.now(),
+        )
+        notification.refresh_from_db()
+        self.assertEqual(notification.acknowledgement_status, IncidentNotification.AcknowledgementStatus.CANCELLED)
+
+    def test_each_new_reading_notifies_all_levels_reached_and_keeps_reading_link(self):
+        reading_time = self.started_at + timedelta(minutes=65)
+        reading, created = record_measurement(
+            sensor_id=self.sensor.pk,
+            external_id="notification-reading-update",
+            temperature=9,
+            humidity=50,
+            measured_at=reading_time,
+        )
+        self.assertTrue(created)
+        notifications = IncidentNotification.objects.filter(measurement=reading).order_by("escalation_level")
+        self.assertEqual(list(notifications.values_list("escalation_level", flat=True)), [1, 1, 2])
+        self.assertTrue(all(n.trigger_type == IncidentNotification.TriggerType.MEASUREMENT for n in notifications))
+        self.assertIn("Reading: 9.00 °C", _notification_text(notifications.first()))
+
+        # Replaying the same sensor key must not create another notification.
+        replay, created = record_measurement(
+            sensor_id=self.sensor.pk,
+            external_id="notification-reading-update",
+            temperature=9,
+            humidity=50,
+            measured_at=reading_time,
+        )
+        self.assertFalse(created)
+        self.assertEqual(replay.pk, reading.pk)
+        self.assertEqual(IncidentNotification.objects.filter(measurement=reading).count(), 3)
+
+    def test_resolving_reading_sends_final_update_after_incident_is_closed(self):
+        self.dispatch_at(0)
+        resolution_time = self.started_at + timedelta(minutes=61)
+        reading, _ = record_measurement(
+            sensor_id=self.sensor.pk,
+            external_id="notification-final-reading",
+            temperature=4,
+            humidity=50,
+            measured_at=resolution_time,
+        )
+        self.incident.refresh_from_db()
+        self.assertEqual(self.incident.status, Incident.Status.RESOLVED)
+        reading_notifications = IncidentNotification.objects.filter(measurement=reading)
+        self.assertEqual(list(reading_notifications.values_list("escalation_level", flat=True)), [1, 1])
+        self.assertNotIn(2, reading_notifications.values_list("escalation_level", flat=True))
+        self.assertIn("Incident is resolved", _notification_text(reading_notifications.first()))
+
+        sender = Mock()
+        result = dispatch_incident_notifications(now=timezone.now(), sender=sender)
+        self.assertEqual(result["sent"], 2)
+        self.assertEqual(sender.call_count, 2)
+        self.assertTrue(all(call.args[0].measurement_id == reading.pk for call in sender.call_args_list))
+        final_notification = reading_notifications.get(recipient=self.level_users["OPERATOR_1"])
+        client = APIClient()
+        client.force_authenticate(user=self.level_users["OPERATOR_1"])
+        response = client.post(
+            f"/api/v1/notifications/{final_notification.pk}/acknowledgements/", {}, format="json"
+        )
+        self.assertEqual(response.status_code, 201)
+
+    def test_stale_measurement_does_not_create_reading_notification(self):
+        latest_time = self.started_at + timedelta(minutes=10)
+        record_measurement(
+            sensor_id=self.sensor.pk,
+            external_id="notification-newest-reading",
+            temperature=9,
+            measured_at=latest_time,
+        )
+        stale, _ = record_measurement(
+            sensor_id=self.sensor.pk,
+            external_id="notification-stale-reading",
+            temperature=9,
+            measured_at=self.started_at + timedelta(minutes=5),
+        )
+        self.assertFalse(IncidentNotification.objects.filter(measurement=stale).exists())
