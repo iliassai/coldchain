@@ -111,6 +111,8 @@ Autorisez le port 8000 dans le pare-feu Linux uniquement sur le réseau local de
 
 Le tableau de bord `/dashboard/` est une page statique de développement pendant la construction de l’API de monitoring; elle ne lance pas de requêtes répétées. Les mesures du capteur sont visibles dans `/admin/` sous **Monitoring → Measurements**. Le tableau de bord sera raccordé au nouveau modèle lors d’une tâche frontend/API ultérieure.
 
+Pour tester les seuils et le cycle d’incident sans attendre le capteur, un administrateur peut ouvrir `/admin/` → **Monitoring → Incidents** → **Simulate test reading**. Envoyez une température hors plage pour ouvrir un incident de test, puis une température dans la plage pour le résoudre. Les mesures et incidents simulés portent le marqueur **is test**; ils restent séparés des incidents réels et ne modifient pas le dernier contact du capteur.
+
 Avant l’ingestion, créer dans `/admin/` un réfrigérateur, un capteur lié et une politique de seuil globale (ou spécifique). Puis générer un identifiant capteur à usage unique :
 
 ```bash

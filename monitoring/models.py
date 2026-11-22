@@ -163,6 +163,7 @@ class Measurement(models.Model):
     humidity = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
     measured_at = models.DateTimeField(default=timezone.now)
     received_at = models.DateTimeField(auto_now_add=True)
+    is_test = models.BooleanField(default=False, db_index=True)
 
     class Meta:
         ordering = ("-measured_at", "-received_at")
@@ -180,3 +181,47 @@ class Measurement(models.Model):
 
     def __str__(self):
         return f"{self.sensor} {self.temperature} °C at {self.measured_at.isoformat()}"
+
+
+class Incident(models.Model):
+    class Kind(models.TextChoices):
+        TEMPERATURE_OUT_OF_RANGE = "TEMPERATURE_OUT_OF_RANGE", "Temperature out of range"
+
+    class Status(models.TextChoices):
+        OPEN = "OPEN", "Open"
+        RESOLVED = "RESOLVED", "Resolved"
+
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    refrigerator = models.ForeignKey(Refrigerator, on_delete=models.PROTECT, related_name="incidents")
+    sensor = models.ForeignKey(Sensor, on_delete=models.PROTECT, related_name="incidents")
+    kind = models.CharField(max_length=40, choices=Kind.choices, default=Kind.TEMPERATURE_OUT_OF_RANGE)
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.OPEN)
+    started_at = models.DateTimeField()
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    trigger_measurement = models.ForeignKey(
+        Measurement, on_delete=models.PROTECT, related_name="triggered_incidents"
+    )
+    resolution_measurement = models.ForeignKey(
+        Measurement, null=True, blank=True, on_delete=models.PROTECT, related_name="resolved_incidents"
+    )
+    threshold_policy = models.ForeignKey(ThresholdPolicy, on_delete=models.PROTECT, related_name="incidents")
+    created_at = models.DateTimeField(auto_now_add=True)
+    is_test = models.BooleanField(default=False, db_index=True)
+
+    class Meta:
+        ordering = ("-started_at",)
+        constraints = [
+            models.UniqueConstraint(
+                fields=("refrigerator", "kind", "is_test"),
+                condition=Q(status="OPEN"),
+                name="one_open_incident_per_fridge_kind",
+            ),
+            models.CheckConstraint(
+                condition=(Q(status="OPEN", resolved_at__isnull=True, resolution_measurement__isnull=True)
+                           | Q(status="RESOLVED", resolved_at__isnull=False, resolution_measurement__isnull=False)),
+                name="incident_resolution_fields_match_status",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.get_kind_display()} at {self.refrigerator} ({self.status.lower()})"

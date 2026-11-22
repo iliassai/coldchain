@@ -1,11 +1,14 @@
 from datetime import timedelta
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.test import TestCase
 from django.utils import timezone
 from rest_framework.test import APIClient
 
-from .models import Measurement, Refrigerator, Sensor, SensorCredential, ThresholdPolicy
+from .models import Incident, Measurement, Refrigerator, Sensor, SensorCredential, ThresholdPolicy
+from .services import record_measurement
 
 
 class MonitoringFactoryMixin:
@@ -203,3 +206,153 @@ class MeasurementIngestTests(MonitoringFactoryMixin, TestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assertEqual(Measurement.objects.get().threshold_policy, local_policy)
+
+
+class IncidentLifecycleTests(MonitoringFactoryMixin, TestCase):
+    def setUp(self):
+        self.fridge, self.sensor, self.policy = self.make_sensor()
+        self.client, _ = self.authenticated_client(self.sensor)
+        self.url = "/api/v1/ingest/measurements/"
+        self.base_time = timezone.now() - timedelta(minutes=5)
+
+    def send(self, key, temperature, measured_at):
+        return self.client.post(
+            self.url,
+            {
+                "external_id": key,
+                "temperature": str(temperature),
+                "humidity": "50",
+                "measured_at": measured_at.isoformat(),
+            },
+            format="json",
+        )
+
+    def test_below_and_above_range_open_temperature_incident(self):
+        below = self.send("below", 1, self.base_time)
+        incident = Incident.objects.get()
+        self.assertEqual(below.status_code, 201)
+        self.assertEqual(incident.trigger_measurement.external_id, "below")
+        self.assertEqual(incident.threshold_policy, self.policy)
+
+        # Resolve, then verify the upper bound opens a new incident.
+        self.send("normal", 4, self.base_time + timedelta(minutes=1))
+        above = self.send("above", 9, self.base_time + timedelta(minutes=2))
+        self.assertEqual(above.status_code, 201)
+        self.assertEqual(Incident.objects.filter(status=Incident.Status.OPEN).count(), 1)
+        self.assertEqual(Incident.objects.count(), 2)
+
+    def test_inclusive_threshold_boundaries_do_not_open_incident(self):
+        self.send("minimum", 2, self.base_time)
+        self.send("maximum", 8, self.base_time + timedelta(minutes=1))
+        self.assertFalse(Incident.objects.exists())
+
+    def test_newer_in_range_measurement_resolves_open_incident(self):
+        self.send("hot", 9, self.base_time)
+        response = self.send("normal", 8, self.base_time + timedelta(minutes=1))
+        incident = Incident.objects.get()
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(incident.status, Incident.Status.RESOLVED)
+        self.assertEqual(incident.resolution_measurement.external_id, "normal")
+        self.assertIsNotNone(incident.resolved_at)
+
+    def test_repeated_out_of_range_measurements_keep_one_open_incident(self):
+        self.send("hot-1", 9, self.base_time)
+        self.send("hot-2", 10, self.base_time + timedelta(minutes=1))
+        self.assertEqual(Incident.objects.count(), 1)
+        self.assertEqual(Incident.objects.get().trigger_measurement.external_id, "hot-1")
+
+    def test_stale_normal_sample_is_stored_but_does_not_resolve_incident(self):
+        self.send("hot", 9, self.base_time + timedelta(minutes=1))
+        response = self.send("stale-normal", 4, self.base_time)
+        self.assertEqual(response.status_code, 201)
+        incident = Incident.objects.get()
+        self.assertEqual(incident.status, Incident.Status.OPEN)
+        self.assertEqual(Measurement.objects.count(), 2)
+
+    def test_idempotent_replay_does_not_reprocess_transition(self):
+        payload = {
+            "external_id": "hot",
+            "temperature": "9",
+            "humidity": "50",
+            "measured_at": self.base_time.isoformat(),
+        }
+        self.assertEqual(self.client.post(self.url, payload, format="json").status_code, 201)
+        self.assertEqual(self.client.post(self.url, payload, format="json").status_code, 200)
+        self.assertEqual(Incident.objects.count(), 1)
+
+    def test_refrigerator_policy_precedence_is_used_for_incident_detection(self):
+        local = ThresholdPolicy(
+            refrigerator=self.fridge,
+            min_temperature=1,
+            max_temperature=5,
+            effective_from=self.base_time - timedelta(hours=1),
+        )
+        local.save()
+        self.send("local-hot", 6, self.base_time)
+        incident = Incident.objects.get()
+        self.assertEqual(incident.threshold_policy, local)
+
+    def test_database_constraint_rejects_duplicate_open_temperature_incident(self):
+        self.send("hot", 9, self.base_time)
+        measurement = Measurement.objects.get()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Incident.objects.create(
+                refrigerator=self.fridge,
+                sensor=self.sensor,
+                started_at=self.base_time,
+                trigger_measurement=measurement,
+                threshold_policy=self.policy,
+            )
+
+
+class AdminIncidentSimulationTests(MonitoringFactoryMixin, TestCase):
+    def setUp(self):
+        self.fridge, self.sensor, self.policy = self.make_sensor()
+        self.admin = get_user_model().objects.create_superuser("admin@example.com", "test-password")
+        self.client.force_login(self.admin)
+        self.url = "/admin/monitoring/incident/simulate-reading/"
+
+    def post_temperature(self, temperature):
+        return self.client.post(
+            self.url,
+            {"sensor": str(self.sensor.pk), "temperature": str(temperature), "humidity": "50"},
+        )
+
+    def test_admin_can_open_and_resolve_isolated_test_incident(self):
+        record_measurement(
+            sensor_id=self.sensor.pk,
+            external_id="live-hot",
+            temperature=9,
+            measured_at=timezone.now() - timedelta(minutes=1),
+        )
+        self.sensor.refresh_from_db()
+        live_last_seen = self.sensor.last_seen_at
+
+        opened = self.post_temperature(9)
+        self.assertEqual(opened.status_code, 302)
+        incident = Incident.objects.get(is_test=True)
+        self.assertEqual(incident.status, Incident.Status.OPEN)
+        self.assertTrue(incident.trigger_measurement.is_test)
+
+        resolved = self.post_temperature(4)
+        self.assertEqual(resolved.status_code, 302)
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, Incident.Status.RESOLVED)
+        self.assertTrue(incident.resolution_measurement.is_test)
+        live_incident = Incident.objects.get(is_test=False)
+        self.assertEqual(live_incident.status, Incident.Status.OPEN)
+        self.assertEqual(Measurement.objects.filter(is_test=True).count(), 2)
+        self.sensor.refresh_from_db()
+        self.assertEqual(self.sensor.last_seen_at, live_last_seen)
+
+    def test_simulation_page_is_admin_only(self):
+        self.client.logout()
+        anonymous = self.client.get(self.url)
+        self.assertEqual(anonymous.status_code, 302)
+
+        staff = get_user_model().objects.create_user(
+            "staff@example.com", "test-password", is_staff=True
+        )
+        self.client.force_login(staff)
+        denied = self.client.get(self.url)
+        self.assertEqual(denied.status_code, 403)

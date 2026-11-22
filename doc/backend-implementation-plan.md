@@ -1,6 +1,6 @@
 # Backend implementation plan
 
-**Status:** First foundation implemented; incident lifecycle next
+**Status:** Foundation and temperature incident lifecycle implemented; APIs and audit remain
 **Architecture reference:** [Backend architecture](backend-architecture.md)
 
 This plan turns the backend proposal into staged, reviewable work. The first foundation is implemented on the branch below; see [progress checkpoint](progress.md) for the verified state and checkpoint commit.
@@ -23,11 +23,11 @@ This is the highest-risk foundation because Django’s custom user model is diff
 
 The task is implemented on `feat/cold-chain-backend-v1`. The local sensor-to-measurement path was verified; implementation details and migration caveats are in [progress.md](progress.md).
 
-### Next task: temperature incident lifecycle
+### Completed task: temperature incident lifecycle
 
-Add incident creation/resolution from accepted measurements before notification delivery. The bounded Agent prompt is in [progress.md](progress.md). Keep this step independent of frontend work and push/escalation.
+Implemented on the active branch: incidents are created/resolved atomically with accepted measurements, and a partial unique constraint plus refrigerator row lock protects the single-open invariant. Details and SQLite concurrency limitation are recorded in [progress.md](progress.md).
 
-> On `feat/cold-chain-backend-v1`, add a temperature `Incident` model and process incident transitions atomically with newly accepted measurements. An out-of-range reading opens one incident per refrigerator and kind and links its trigger measurement and effective threshold policy. A later chronologically newer in-range reading resolves it and links the resolution measurement; threshold equality is in range. Idempotent replays must not repeat transitions, and stale readings must not resolve incidents. Enforce duplicate prevention in the database and transaction flow.
+> Completed task prompt: add a temperature `Incident` model and process incident transitions atomically with newly accepted measurements. An out-of-range reading opens one incident per refrigerator and kind and links its trigger measurement and effective threshold policy. A later chronologically newer in-range reading resolves it and links the resolution measurement; threshold equality is in range. Idempotent replays must not repeat transitions, and stale readings must not resolve incidents. Enforce duplicate prevention in the database and transaction flow.
 >
 > Add focused tests for low/high excursions, inclusive boundaries, resolution, repeated abnormal readings, stale samples, idempotent replay, refrigerator-specific thresholds, and concurrent duplicate prevention. Do not add acknowledgements/comments, audit, notifications/escalation, push, CSV, or frontend work. Preserve both ingestion endpoints. Run project checks/tests and report migrations, changed files, test results, and unresolved decisions.
 

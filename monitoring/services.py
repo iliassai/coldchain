@@ -6,7 +6,7 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import APIException, ValidationError
 
-from .models import Measurement, Sensor, ThresholdPolicy
+from .models import Incident, Measurement, Refrigerator, Sensor, ThresholdPolicy
 
 
 class IdempotencyConflict(APIException):
@@ -37,7 +37,7 @@ def _same_request(measurement, temperature, humidity, measured_at):
     )
 
 
-def record_measurement(*, sensor_id, external_id, temperature, humidity=None, measured_at=None):
+def record_measurement(*, sensor_id, external_id, temperature, humidity=None, measured_at=None, is_test=False):
     """Persist one measurement. Replays are returned, conflicting key reuse is rejected."""
     try:
         sensor = Sensor.objects.select_related("refrigerator").get(pk=sensor_id)
@@ -52,20 +52,26 @@ def record_measurement(*, sensor_id, external_id, temperature, humidity=None, me
     if not sensor.is_active or not sensor.refrigerator.is_active:
         raise ValidationError("Sensor or refrigerator is inactive.")
 
-    existing = Measurement.objects.filter(sensor=sensor, external_id=external_id).first()
-    if existing:
-        if not _same_request(existing, temperature, humidity, measured_at):
-            raise IdempotencyConflict()
-        return existing, False
-
     policy = _effective_policy(sensor, sample_time)
     if policy is None:
         raise ThresholdNotConfigured()
 
     try:
         with transaction.atomic():
-            # The inner savepoint lets us recover from a concurrent duplicate key
-            # without leaving the surrounding transaction marked as broken.
+            # Every device writing to this refrigerator takes the same lock, so
+            # concurrent samples cannot race the open-incident transition.
+            refrigerator = Refrigerator.objects.select_for_update().get(pk=sensor.refrigerator_id)
+            existing = Measurement.objects.filter(sensor=sensor, external_id=external_id).first()
+            if existing:
+                if not _same_request(existing, temperature, humidity, measured_at):
+                    raise IdempotencyConflict()
+                return existing, False
+
+            latest = Measurement.objects.filter(sensor__refrigerator=refrigerator, is_test=is_test).order_by(
+                "-measured_at", "-received_at"
+            ).first()
+            # The inner savepoint permits recovery from a concurrent duplicate
+            # key without marking the transaction as broken.
             with transaction.atomic():
                 measurement = Measurement.objects.create(
                     sensor=sensor,
@@ -74,10 +80,37 @@ def record_measurement(*, sensor_id, external_id, temperature, humidity=None, me
                     temperature=temperature,
                     humidity=humidity,
                     measured_at=sample_time,
+                    is_test=is_test,
                 )
-            Sensor.objects.filter(pk=sensor.pk).filter(
-                Q(last_seen_at__isnull=True) | Q(last_seen_at__lt=received_time)
-            ).update(last_seen_at=received_time)
+            if not is_test:
+                Sensor.objects.filter(pk=sensor.pk).filter(
+                    Q(last_seen_at__isnull=True) | Q(last_seen_at__lt=received_time)
+                ).update(last_seen_at=received_time)
+
+            if latest is None or sample_time > latest.measured_at:
+                out_of_range = temperature < policy.min_temperature or temperature > policy.max_temperature
+                open_incident = Incident.objects.filter(
+                    refrigerator=refrigerator,
+                    kind=Incident.Kind.TEMPERATURE_OUT_OF_RANGE,
+                    status=Incident.Status.OPEN,
+                    is_test=is_test,
+                ).first()
+                if out_of_range and open_incident is None:
+                    Incident.objects.create(
+                        refrigerator=refrigerator,
+                        sensor=sensor,
+                        kind=Incident.Kind.TEMPERATURE_OUT_OF_RANGE,
+                        status=Incident.Status.OPEN,
+                        started_at=sample_time,
+                        trigger_measurement=measurement,
+                        threshold_policy=policy,
+                        is_test=is_test,
+                    )
+                elif not out_of_range and open_incident is not None:
+                    open_incident.status = Incident.Status.RESOLVED
+                    open_incident.resolved_at = sample_time
+                    open_incident.resolution_measurement = measurement
+                    open_incident.save(update_fields=("status", "resolved_at", "resolution_measurement"))
     except IntegrityError:
         existing = Measurement.objects.filter(sensor=sensor, external_id=external_id).first()
         if existing and _same_request(existing, temperature, humidity, measured_at):

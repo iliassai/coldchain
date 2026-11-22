@@ -1,7 +1,7 @@
 # Cold Chain implementation checkpoint
 
 **Implementation branch:** `feat/cold-chain-backend-v1`
-**Latest verified implementation checkpoint:** `a2ca15f fix: stop legacy dashboard polling during backend development`
+**Latest verified implementation checkpoint:** `a2ca15f fix: stop legacy dashboard polling during backend development` (repository commit; incident lifecycle changes below are uncommitted)
 
 This snapshot records the backend implementation and the local sensor flow. The executable backend and firmware are in this branch. See [sensor-onboarding.md](sensor-onboarding.md) for repeatable local setup and device provisioning.
 
@@ -21,9 +21,18 @@ This snapshot records the backend implementation and the local sensor flow. The 
 - Backend checks, migrations, and 17 tests passed at the last implementation checkpoint. PythonAnywhere has not been updated.
 - The local implementation uses `db-v2.sqlite3`; the original `db.sqlite3` was left untouched. Legacy `Dht11` rows have not been imported.
 
+## Temperature incident lifecycle milestone
+
+- Added `monitoring.Incident` with trigger/resolution measurement links, the effective threshold policy, and a partial unique constraint allowing one open temperature incident per refrigerator and kind.
+- Measurement ingestion locks the refrigerator row and creates/resolves incidents in the same transaction as newly accepted measurements. Replays do not reprocess state; stale readings remain stored but do not change the incident.
+- Migration: `monitoring/migrations/0002_incident.py`. Existing measurements are unchanged; no incidents are backfilled. Fresh and existing databases apply this additive table migration with `python manage.py migrate`.
+- Verification: `manage.py check`, `makemigrations --check --dry-run`, `migrate --check`, and all 25 Django tests pass on the local SQLite database. SQLite does not validate PostgreSQL row-lock concurrency behavior; use the planned PostgreSQL integration run before production.
+- Django admin provides **Monitoring → Incidents → Simulate test reading**. It sends a reading through the same lifecycle logic, flags the measurement and incident as test data, and keeps test transitions and sensor contact time separate from live data. Migration `0003` adds the test markers and scopes the open-incident constraint by test/live status.
+- The admin simulation and access-control tests pass; the current full suite has 27 tests.
+
 ## Next backend task
 
-Continue on `feat/cold-chain-backend-v1` with temperature incident creation and resolution. Suggested commit message: **`feat: detect and resolve temperature incidents`**.
+Continue on `feat/cold-chain-backend-v1` with role-filtered incident query/timeline APIs and operator acknowledgement/comment actions, keeping audit events as their own bounded scope if needed. The temperature lifecycle task is implemented in the current uncommitted work. Suggested commit message for that completed milestone: **`feat: detect and resolve temperature incidents`**.
 
 ### Agent prompt
 
