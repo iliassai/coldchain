@@ -183,7 +183,7 @@ A threshold change is prospective: it does not rewrite past incidents or measure
 
 Each sent notification has its own 20-minute acknowledgement window. If it remains unacknowledged at the next reminder boundary, record it as missed. Failed or unsent deliveries are not counted as missed. Resolving the incident cancels future sends and any still-open acknowledgement windows.
 
-**Decision to confirm:** the brief says the incident is resolved when temperature returns within range. This proposal follows that rule with one in-range measurement. If noisy sensors cause rapid open/resolve cycles, add a separately agreed hysteresis or consecutive-normal-measurements rule rather than silently changing behavior.
+For backend v1, one chronologically newer in-range measurement resolves the incident. If noisy sensors cause rapid open/resolve cycles, add hysteresis or consecutive-normal-measurement rules only after a separate decision.
 
 ### Escalation timeline
 
@@ -199,7 +199,7 @@ Each sent notification has its own 20-minute acknowledgement window. If it remai
 
 ### Silent sensor
 
-The brief marks this behavior as pending validation. If adopted, treat it as its own incident kind. Determine liveness from `last_seen_at` / the last accepted measurement and create one open silent-sensor incident after the agreed timeout (currently proposed as 40 minutes). Resolve it when a valid measurement arrives. Do not create repeated silent incidents for every scheduler tick.
+Confirmed backend v1 behavior: treat sensor silence as its own incident kind, with at most one open silence incident per sensor. Use `last_seen_at` / the last accepted measurement; create the incident at the 40-minute timeout; resolve it on that sensor's next valid reading. Use the existing operator escalation ladder and do not create repeated incidents on scheduler ticks. A reading that restores a silent sensor can also open a separate temperature incident if it is out of range.
 
 ## 6. API conventions
 
@@ -301,11 +301,13 @@ Legacy `/api/get` and `/api/post` can remain during device migration, but should
 | Receive escalation notifications | No | From `t=0` | From `t=1h` | From `t=2h` |
 | View historical incident/measurement data | Yes | No per brief | No per brief | Yes |
 | Export CSV | Yes | No | No | Yes |
-| Configure temperature thresholds | Yes | No | No | Yes |
+| Configure temperature thresholds | Yes | No | No | Optional per-user permission |
 | Manage users and roles | Yes | No | No | No (brief says primarily admin) |
-| Register/edit refrigerators and sensors | Yes | No | No | Proposed yes; confirm with stakeholder |
+| Register/edit refrigerators and sensors | Yes | No | No | Optional per-user permission |
 
 Apply authorization on every API operation and object query. Hiding navigation items in the frontend is not authorization. Admin and level 3 are close but not interchangeable; user/role management remains admin-only.
+
+Level 3 users can have two independent, administrator-controlled permissions: manage refrigerator/sensor records and edit temperature thresholds. Neither permission promotes the operator to `ADMIN`, grants user/role management, or grants Django superuser access. Each toggle is evaluated separately by the relevant backend API and admin surface.
 
 ## 9. Processing and deployment components
 
@@ -331,22 +333,33 @@ ESP8266/sensor --HTTPS--> Django REST API --transaction--> PostgreSQL
 
 ## 10. Suggested implementation order
 
-1. Add custom user/roles, refrigerator, sensor, threshold, and measurement models; decide SQLite prototype versus PostgreSQL target.
-2. Implement authenticated device ingestion and idempotency; adapt the current `/api/post` logic to shared services.
-3. Implement threshold resolution and temperature incident open/resolve transitions.
-4. Add incident list/detail/timeline, notification-specific acknowledgements, comments, and permissions.
-5. Add durable notification scheduling, retries, delivery records, and the level 1/2/3 timing rules.
-6. Add dashboard query endpoints, bounded history filters, and role-restricted CSV export.
-7. Add push token registration and native push delivery if required; Telegram is the current notification channel.
-8. Add silent-sensor incidents only after the pending requirement and timeout are confirmed.
+1. **Complete the read API:** refrigerator status, latest readings, bounded measurement history, and filtered measurement/incident CSV exports.
+2. **Complete audit and permissions:** generic audit events and independent level 3 device-management and threshold-editing toggles.
+3. **Complete the API contract:** current-user response, supported human authentication documentation, schema/examples, and seeded local smoke-test data.
+4. **Add the confirmed silent-sensor incident** with a 40-minute timeout, recovery on the next valid reading, and the existing escalation ladder.
+5. **Harden and verify operations:** PostgreSQL concurrency tests, worker/provider recovery checks, health endpoints, structured logging, backup/restore and credential-rotation notes.
+6. **Before deployment:** estimate production scale and select/configure the PythonAnywhere database and worker arrangement. Develop locally until the backend completion gate is met.
 
-## 11. Decisions to confirm before implementation
+The core identity, ingestion, temperature incident, operator workflow, and Telegram notification stages above are already implemented. Native push and legacy data import are out of current scope.
 
-1. Is one in-range measurement enough to resolve a temperature incident, as written, or should resolution use hysteresis/consecutive readings?
-2. Is silent-sensor detection included, and is the threshold exactly 40 minutes from the last received measurement?
-3. Is there one push target (Android, iOS, or both), and which provider is acceptable? The document calls the app native but does not select a platform.
-4. Should level 3 manage refrigerators/sensors, or only thresholds and history? This proposal allows it to manage device metadata, pending confirmation.
-5. Can an incident be manually corrected/closed by an administrator, or must every resolution come from a sensor measurement?
-6. Is humidity only stored and graphed, or should it also have configurable limits and incidents?
-7. What retention period is required for raw measurements, audit events, and notification provider responses?
-8. Which deployment target and expected number of refrigerators/sensors/users should inform database and queue sizing?
+## 11. Decisions and confirmed scope
+
+### Confirmed
+
+- One newer in-range temperature reading resolves a temperature incident. The simulator and production ingestion use the same rule.
+- Administrators cannot manually close temperature incidents; resolution requires a valid sensor reading.
+- Include sensor-silent incidents: one open incident per sensor after 40 minutes without an accepted reading; resolve on the next valid reading and use the existing operator escalation ladder.
+- Include filtered measurement and incident CSV exports for level 3 and admin.
+- Level 3 users may optionally receive independent per-user permissions for refrigerator/sensor management and threshold editing. Neither grants the `ADMIN` role, user/role management, or superuser access.
+- Store humidity with measurements for history, charts, and measurement CSV exports. Humidity does not create incidents.
+- Do not import legacy `Dht11` rows into the new schema. The project is under development and that historical data is not needed; retain the old database separately until its cleanup is safe.
+- Retain measurement, audit, and notification history indefinitely; do not automatically delete records.
+- Administrators create accounts in Django admin; invitation and password-reset email flows are out of current backend scope.
+- Develop and verify locally first; deploy to PythonAnywhere only after backend completion is confirmed. Reassess production database and capacity against expected scale before deployment.
+- Telegram is the current notification channel. Native push is out of current backend scope.
+
+### Still to confirm
+
+- What initial production scale (refrigerators, sensors, users, and measurement volume) should capacity planning target before PythonAnywhere deployment?
+
+Role-change behavior and ambiguous Telegram timeouts are implementation policies to document in the backend plan; they do not change the confirmed user-facing scope above.

@@ -39,21 +39,21 @@ Implemented paginated incident list, detail and timeline APIs, role-filtered acc
 
 Keep each task independently reviewable. The tasks can be separate commits or follow-up Agent assignments on the same branch.
 
-### 0. Confirm implementation choices
+### 0. Implementation environment and established choices
 
-- Confirm the target database for the implementation environment: SQLite can remain for local development; use PostgreSQL for concurrency-sensitive integration/production validation.
-- Select authentication packages and token revocation behavior for the mobile client.
-- Confirm email invitation/password setup and global threshold bootstrap. Notification recipients are all active users at each reached operator level; Telegram is the selected delivery channel.
+- Keep SQLite for local development. Run concurrency-sensitive integration tests against PostgreSQL and select/configure the PythonAnywhere production database before deployment.
+- Current human API authentication is Django session or HTTP Basic; native/mobile token auth remains out of scope. Admins provision operator accounts in Django admin; invitation/password-reset email flows are deferred.
+- Configure a global or refrigerator-specific threshold through Django admin; reject ingestion when no effective policy exists. Notification recipients are all active users at each reached operator level; Telegram is the selected delivery channel.
 - Pin required dependencies in `requirements.txt` only when the corresponding feature is implemented.
 
 ### 1. Foundation, domain models, and ingestion
 
-- Decide and document the custom-user migration strategy first; then add the custom user model, role choices, and admin setup before creating feature migrations. Use a fresh database for development if existing local data is disposable; provide a deliberate migration plan if data must be retained.
-- Add refrigerator, sensor, credential, threshold policy, and measurement models.
-- Add validation for threshold ranges, policy time periods, device status, timestamps, numeric bounds, and idempotency keys.
-- Implement a sensor-specific credential and `/api/v1/ingest/measurements/` endpoint.
-- Route the existing `/api/post` endpoint through the same service during migration; preserve a compatibility path for current device payloads.
-- Add a documented data migration or export/import path for existing `Dht11` rows.
+- [x] Add the custom email-based user model, role choices, and admin setup before feature migrations; use a separate local database rather than altering the old prototype database.
+- [x] Add refrigerator, sensor, credential, threshold policy, and measurement models.
+- [x] Add validation for threshold ranges, policy time periods, device status, timestamps, numeric bounds, and idempotency keys.
+- [x] Implement a sensor-specific credential and `/api/v1/ingest/measurements/` endpoint.
+- [x] Route `/api/post` through the same service while preserving its compatibility payload.
+- [x] Decision documented: do not import legacy `Dht11` rows; keep the old database separate because its data is not needed during development.
 
 ### 2. Incident lifecycle, operator workflow, and audit
 
@@ -77,13 +77,15 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 - [ ] Add bounded, paginated measurement history with refrigerator and date filters.
 - [x] Incident list/detail/timeline reads and operator permissions are implemented; keep their filters and role visibility covered by tests.
 - [ ] Add a dashboard summary endpoint if it is required by the backend consumers.
-- [ ] Add level 3/admin CSV exports with safe streaming and consistent filters if exports remain in the agreed backend scope.
+- [ ] Add filtered measurement and incident CSV exports for level 3/admin, with safe streaming and consistent filters.
+- [x] Store humidity readings; humidity is history/chart/export data and does not create incidents.
 
 ### 5. Audit and account/threshold history
 
 - [ ] Add immutable generic audit events for threshold changes, account/role changes, and administrative actions.
 - [ ] Record system incident transitions and notification delivery outcomes where existing records do not already provide sufficient history.
 - [ ] Verify audit records omit secrets and cannot be modified or deleted through operator APIs.
+- [ ] Add separate administrator-controlled per-user permissions for level 3 refrigerator/sensor management and temperature-threshold editing; neither permission may elevate the account to `ADMIN` or grant user/role management.
 
 ### 6. Backend integration contract
 
@@ -93,12 +95,17 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 
 ### 7. Silent sensor detection and operational readiness
 
-- [ ] Confirm the silent-sensor timeout and resolution rules before implementing sensor-silent incidents.
+- [x] Confirm scope: one silence incident per sensor after 40 minutes without an accepted reading; resolve on that sensor's next valid reading and use the existing operator escalation ladder.
+- [ ] Implement sensor-specific silence incidents and tests. Their trigger has no measurement; a recovery reading may also open a separate temperature incident if it is out of range.
 - [ ] Add liveness/readiness endpoints, structured logging, and operational notes for backups, migrations, and credential rotation.
 - [ ] Verify worker and API behavior after restart and during provider/database/queue failure conditions.
 - [ ] Run PostgreSQL integration tests for row locking and database-specific constraints; SQLite results do not cover these behaviors.
-- [ ] Decide and document how legacy `Dht11` measurements will be imported or deliberately left behind.
-- [ ] Define handling for recipient role changes and ambiguous Telegram timeouts; retries can duplicate a message if Telegram accepted a request but its response was lost.
+- [x] Existing notification records keep their recipient, level, and destination; role changes affect future scheduling only.
+- [x] Telegram retries are at-least-once; an ambiguous provider timeout can produce a duplicate if Telegram accepted a message but the response was lost.
+
+## Remaining product decisions
+
+Temperature incidents require a valid sensor reading to resolve; administrators cannot close them manually. Keep measurement, audit, and notification data indefinitely without automated deletion. Develop and verify locally, then deploy to PythonAnywhere after backend completion. See [backend-architecture.md](backend-architecture.md#11-decisions-and-confirmed-scope) for the full decision register. The remaining planning input is expected production scale, which is needed before deployment capacity planning.
 
 ## Required tests before merge
 

@@ -51,8 +51,11 @@ Backend work continues before frontend implementation or live frontend integrati
 1. Add refrigerator list/detail, latest-reading, and bounded measurement-history read APIs.
 2. Add immutable generic audit events for threshold, account/role, and administrative changes.
 3. Complete backend integration contracts: current-user/auth documentation, OpenAPI examples, and repeatable local role/API smoke-test data.
-4. Decide whether CSV exports are required in the initial backend scope, then implement them with role restrictions if confirmed.
-5. Verify concurrency-sensitive behavior against PostgreSQL, review worker/provider failure recovery, and document backups, migrations, and credential rotation.
-6. Decide how to handle legacy `Dht11` data. Define silent-sensor rules before implementing that incident type.
+4. Add filtered measurement and incident CSV exports for level 3/admin.
+5. Add separate administrator-controlled level 3 permissions for refrigerator/sensor management and threshold editing. Neither permission grants admin or user/role management.
+6. Implement one silent-sensor incident per sensor after 40 minutes without an accepted reading; resolve on that sensor's next valid reading and use the existing escalation ladder.
+7. Verify concurrency-sensitive behavior against PostgreSQL, review worker/provider failure recovery, and document backups, migrations, and credential rotation.
 
 Frontend work is intentionally deferred until these backend tasks are complete or explicitly moved out of scope. See [backend-implementation-plan.md](backend-implementation-plan.md) for acceptance checks and [frontend-readiness.md](frontend-readiness.md) for the later integration gate.
+
+Confirmed scope decisions: CSV exports are included for level 3/admin; each sensor gets its own silence incident after 40 minutes and the incident resolves on that sensor's next valid reading; level 3 device management and threshold editing are separate optional per-user permissions; admins cannot manually close incidents; humidity is stored for history/charts/CSV without incident generation; legacy `Dht11` data will not be imported; data is retained indefinitely without automatic deletion; admins provision accounts through Django admin; work stays local until backend completion, then deploys to PythonAnywhere. Production scale still needs an estimate before deployment capacity planning. The full decision register is in [backend-architecture.md](backend-architecture.md#11-decisions-and-confirmed-scope).
