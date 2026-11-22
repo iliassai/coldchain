@@ -6,7 +6,7 @@
 
 ## Short answer
 
-Frontend visual work can start now against mock data. The backend is **not yet ready for real frontend integration**: it currently accepts sensor measurements and exposes them in Django admin, but it has no human login/API identity, no measurement read API, and no incident API.
+The backend already provides authenticated human access, role-filtered incident list/detail/timeline APIs, and notification acknowledgement/comment actions. It is **not yet ready for real frontend integration**: it lacks refrigerator/latest-reading and measurement-history read APIs, a stable current-user endpoint, and a checked-in API contract. Backend completion is the current project priority; frontend work is deferred until then.
 
 The frontend can switch from mocks to the real backend once all readiness checks below pass. It does not need to wait for mobile push or notification escalation.
 
@@ -23,7 +23,7 @@ The frontend can switch from mocks to the real backend once all readiness checks
 
 - Refrigerator list/detail returns identity, active state, effective threshold, latest temperature/humidity, and last-seen age.
 - Measurement history is filterable by refrigerator and bounded date range, with stable ordering and pagination or an explicit chart-series response.
-- Incident list/detail/timeline responses and state/status fields are defined and implemented.
+- Incident list/detail/timeline responses and state/status fields are implemented.
 - Acknowledgement and comment writes have stable request/response shapes and permission behavior.
 - Threshold and user-management APIs are defined separately if those screens are in the first web scope; Django admin can remain the initial system-management UI.
 
@@ -45,4 +45,4 @@ First frontend integration slice after readiness: sign in, show current operator
 
 ## Current gate status
 
-**NOT READY for real API integration.** Current backend has sensor ingestion only. Next backend work is incident lifecycle, then human auth and the read/action endpoints listed above. UI shell and mock-data components can begin in parallel now.
+**NOT READY for real API integration.** Incident lifecycle, role permissions, and notification actions are implemented. Backend work remains: refrigerator and measurement read APIs, current-user/auth contract, and API schema/examples. Per the current project direction, complete the backend roadmap before starting frontend implementation or integration.

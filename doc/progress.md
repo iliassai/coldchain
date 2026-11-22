@@ -1,7 +1,7 @@
 # Cold Chain implementation checkpoint
 
 **Implementation branch:** `feat/cold-chain-backend-v1`
-**Latest verified implementation checkpoint:** `7e67461 feat: detect and resolve temperature incidents`
+**Latest verified implementation checkpoint:** `f394e5e feat: add incident operator notifications`
 
 This snapshot records the backend implementation and the local sensor flow. The executable backend and firmware are in this branch. See [sensor-onboarding.md](sensor-onboarding.md) for repeatable local setup and device provisioning.
 
@@ -42,23 +42,17 @@ This snapshot records the backend implementation and the local sensor flow. The 
 - Migrations: `accounts/migrations/0002_user_telegram_chat_id.py`, `monitoring/migrations/0004_incidentnotification_incidentcomment_and_more.py`, `0005_incident_test_run_id_measurement_test_run_id.py`, and `0006_remove_incidentnotification_unique_incident_notification_slot_and_more.py`.
 - Acknowledgement API semantics changed from one acknowledgement per incident to one per notification. No frontend changes are included.
 - Admin test readings use a virtual cadence: the first out-of-range reading opens a test incident at `t=0`, and each further test reading advances it by 20 minutes. This lets reading-triggered notifications exercise level 2 on reading 4 and level 3 on reading 7 without waiting. A test-run ID isolates its readings from older simulated runs. `dispatch_incident_notifications --test-only` delivers only test notifications with a `[TEST]` prefix.
-- Verification: all 39 tests pass, `manage.py check` passes, and `makemigrations --check --dry-run` reports no changes. PostgreSQL concurrency and real Telegram delivery still need deployment-level verification. These clarified changes are uncommitted.
+- Verification: all 45 tests pass, `manage.py check` passes, and `makemigrations --check --dry-run` reports no changes. PostgreSQL concurrency and real Telegram delivery still need deployment-level verification. The notification milestone is committed as `f394e5e`.
 
-## Next project task
+## Backend completion roadmap
 
-The real monitoring API is ready for a frontend slice using the current session/Basic authentication and role contract, while login/current-user UX remains to be designed. Generic audit events and measurement history APIs are still follow-up work. Confirm the frontend authentication approach before replacing mock data with live API calls.
+Backend work continues before frontend implementation or live frontend integration. The ordered remaining tasks are:
 
-## Frontend timing
+1. Add refrigerator list/detail, latest-reading, and bounded measurement-history read APIs.
+2. Add immutable generic audit events for threshold, account/role, and administrative changes.
+3. Complete backend integration contracts: current-user/auth documentation, OpenAPI examples, and repeatable local role/API smoke-test data.
+4. Decide whether CSV exports are required in the initial backend scope, then implement them with role restrictions if confirmed.
+5. Verify concurrency-sensitive behavior against PostgreSQL, review worker/provider failure recovery, and document backups, migrations, and credential rotation.
+6. Decide how to handle legacy `Dht11` data. Define silent-sensor rules before implementing that incident type.
 
-- **Can start now:** React shell, navigation, visual exploration, and reusable components using mock data. Do not assume the API/auth contract is finished.
-- **Can integrate against the real backend after the readiness gate:** incident lifecycle, human authentication/role endpoint, measurement/read endpoints, incident endpoints, permission rules, and a versioned API schema have been implemented and tested.
-- Durable notification scheduling, mobile push, CSV exports, and the native app do not need to block an initial frontend release if the UI only shows implemented capabilities.
-
-See [frontend-readiness.md](frontend-readiness.md) for the gate checklist and [frontend-implementation-plan.md](frontend-implementation-plan.md) for milestones and Agent prompts. Mock-only UI work can start now; real API integration waits for the gate.
-
-## Later work
-
-1. Frontend integration and human login/current-user flow.
-2. Generic audit-event model and measurement history/dashboard read APIs.
-3. Decide whether and how to import legacy `Dht11` data and deploy the new schema to PythonAnywhere.
-4. PostgreSQL integration tests for concurrency-sensitive constraints before production deployment.
+Frontend work is intentionally deferred until these backend tasks are complete or explicitly moved out of scope. See [backend-implementation-plan.md](backend-implementation-plan.md) for acceptance checks and [frontend-readiness.md](frontend-readiness.md) for the later integration gate.

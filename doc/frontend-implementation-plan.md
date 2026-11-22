@@ -1,12 +1,12 @@
 # Frontend implementation plan
 
-**Status:** Planning only; real API integration waits for [the readiness gate](frontend-readiness.md).
+**Status:** Deferred. Complete the backend roadmap before starting mock UI work or real API integration. Real API integration also waits for [the readiness gate](frontend-readiness.md).
 **Target:** React + TypeScript + Vite + shadcn/ui.
 **Frontend branch:** `feat/cold-chain-frontend-v1`, created from the current backend branch for mock UI work; merge/rebase the API-ready backend before live integration.
 
 **Repository layout recommendation:** keep the web app in `frontend/` in this repository so backend, API contract, firmware, and frontend changes can be reviewed together. Run/build the React app separately from Django; the browser talks to Django only through `/api/v1/`.
 
-## Work that can start before backend readiness
+## Future frontend work (after backend completion)
 
 1. Scaffold the React/Vite TypeScript app in `frontend/` (or a separately agreed frontend repository).
 2. Establish Tailwind and shadcn/ui, routing, layout, accessible navigation, loading/error/empty states, and theme tokens.
@@ -14,11 +14,11 @@
 4. Keep fixture data behind an `ApiClient` interface. Do not hardcode thresholds, role authorization, escalation state, or incident lifecycle in components.
 5. Prepare component tests and responsive behavior. Don’t add screens for notification settings, CSV, or user management until their backend contracts exist.
 
-This phase can use mock data and must be labeled as not connected to live monitoring data.
+When the backend completion work is done, this phase can use mock data and must be labeled as not connected to live monitoring data. Do not treat this as the current project task.
 
-### Mock-only Agent prompt (can start now)
+### Future mock-only Agent prompt (after backend work)
 
-Suggested branch: **`feat/cold-chain-frontend-v1`**, based on the current implementation branch. Suggested commit: **`feat: scaffold React monitoring frontend`**.
+When frontend work resumes, use branch **`feat/cold-chain-frontend-v1`**, based on the backend branch after its completion gate. Suggested commit: **`feat: scaffold React monitoring frontend`**.
 
 > Scaffold the Cold Chain web UI in `frontend/` using React, TypeScript, Vite, and shadcn/ui. Read the frontend readiness and implementation plans first. Build only the app shell, responsive navigation, and static/mock-data screens for refrigerator overview, temperature history, incident list/detail, and acknowledgement/comment states. Use typed fixtures behind an API client interface so the real backend can replace them later. Do not call current Django routes, invent final API contracts, implement business rules, or add notification/export/user-management screens. Include component tests for loading, empty, error, and mock-data states, plus lint/typecheck/build scripts. Document how to run the mock UI and clearly label it as not connected to live data. Report changed files, commands run, and remaining assumptions.
 

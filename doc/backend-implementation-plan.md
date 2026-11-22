@@ -1,15 +1,15 @@
 # Backend implementation plan
 
-**Status:** Foundation, temperature lifecycle, operator workflow, and Telegram escalation implemented; generic audit remains
+**Status:** Foundation, temperature lifecycle, operator workflow, and Telegram escalation implemented; backend completion work remains
 **Architecture reference:** [Backend architecture](backend-architecture.md)
 
-This plan turns the backend proposal into staged, reviewable work. The first foundation is implemented on the branch below; see [progress checkpoint](progress.md) for the verified state and checkpoint commit.
+This plan turns the backend proposal into staged, reviewable work. The implementation branch is completing the backend before frontend integration begins; see [progress checkpoint](progress.md) for verified state and the remaining backend work.
 
 ## Branch
 
 Implementation branch: **`feat/cold-chain-backend-v1`**
 
-This is the active implementation branch. Keep changes focused on the Django backend, sensor firmware, and their documentation. Frontend planning stays in the architecture docs; implement the React app on its own branch after the [frontend readiness gate](frontend-readiness.md).
+This is the active implementation branch. Keep the current work focused on completing and verifying the Django backend, sensor firmware, and their documentation. Frontend implementation and live integration are deferred until the backend completion checklist is closed or its remaining items are explicitly deferred.
 
 ## Agent assignment
 
@@ -57,9 +57,9 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 
 ### 2. Incident lifecycle, operator workflow, and audit
 
-- Add incident, acknowledgement, comment, and audit event models.
-- Implement atomic incident transitions from chronologically newer measurements.
-- Add database/application protection against duplicate open incidents under concurrent ingestion.
+- [x] Add incident, acknowledgement, and comment models; generic audit events remain.
+- [x] Implement atomic incident transitions from chronologically newer measurements.
+- [x] Add database/application protection against duplicate open incidents under concurrent ingestion.
 - [x] Implement role-filtered incident list/detail/timeline endpoints and operator acknowledgement/comment actions.
 - Record system state transitions, threshold edits, account changes, and operator actions in the generic audit history. Acknowledgements and comments are themselves immutable action records; generic audit events remain future work.
 
@@ -70,20 +70,35 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 - [x] Keep each notification's acknowledgement window independent and mark sent, unacknowledged records as missed at the deadline.
 - [x] Persist delivery intent before sending; retry temporary errors, cancel pending work on incident resolution, and record delivery results.
 - [x] Deliver through Telegram using a per-user chat ID configured in Django admin.
-- Define behavior for recipient role changes and ambiguous Telegram timeouts; retries can duplicate a message if Telegram accepted a request but its response was lost.
 
 ### 4. Monitoring, history, and exports
 
-- Add bounded, paginated measurement and incident queries with date/refrigerator filters.
-- Add latest-reading and dashboard summary endpoints.
-- Enforce level 1/2 open-only incident visibility and level 3/admin historical access in the API itself.
-- Add level 3/admin CSV exports with safe streaming and consistent filters.
+- [ ] Add refrigerator list/detail read endpoints with active state, effective threshold, latest reading, and last-seen information.
+- [ ] Add bounded, paginated measurement history with refrigerator and date filters.
+- [x] Incident list/detail/timeline reads and operator permissions are implemented; keep their filters and role visibility covered by tests.
+- [ ] Add a dashboard summary endpoint if it is required by the backend consumers.
+- [ ] Add level 3/admin CSV exports with safe streaming and consistent filters if exports remain in the agreed backend scope.
 
-### 5. Silent sensor detection and operational readiness
+### 5. Audit and account/threshold history
 
-- Implement sensor-silent incidents only after the pending requirement is confirmed.
-- Add liveness/readiness endpoints, structured logging, secrets configuration, and operational notes for backups, migrations, and credential rotation.
-- Verify worker and API behavior after restart and during provider/database/queue failure conditions.
+- [ ] Add immutable generic audit events for threshold changes, account/role changes, and administrative actions.
+- [ ] Record system incident transitions and notification delivery outcomes where existing records do not already provide sufficient history.
+- [ ] Verify audit records omit secrets and cannot be modified or deleted through operator APIs.
+
+### 6. Backend integration contract
+
+- [ ] Add a stable current-user endpoint and document the supported human authentication flow for API consumers.
+- [ ] Check in an OpenAPI schema or equivalent API contract with request/response and error examples.
+- [ ] Document seeded local backend data and role-based API smoke-test steps.
+
+### 7. Silent sensor detection and operational readiness
+
+- [ ] Confirm the silent-sensor timeout and resolution rules before implementing sensor-silent incidents.
+- [ ] Add liveness/readiness endpoints, structured logging, and operational notes for backups, migrations, and credential rotation.
+- [ ] Verify worker and API behavior after restart and during provider/database/queue failure conditions.
+- [ ] Run PostgreSQL integration tests for row locking and database-specific constraints; SQLite results do not cover these behaviors.
+- [ ] Decide and document how legacy `Dht11` measurements will be imported or deliberately left behind.
+- [ ] Define handling for recipient role changes and ambiguous Telegram timeouts; retries can duplicate a message if Telegram accepted a request but its response was lost.
 
 ## Required tests before merge
 
