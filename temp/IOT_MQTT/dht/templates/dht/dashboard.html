@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <title>Dashboard DHT11 (MQTT)</title>
+  <style>
+    body{font-family:Arial;margin:20px}
+    .cards{display:flex;gap:12px;flex-wrap:wrap}
+    .card{border:1px solid #ddd;border-radius:10px;padding:14px;min-width:220px}
+    table{border-collapse:collapse;width:100%;margin-top:14px}
+    th,td{border:1px solid #ddd;padding:8px}
+    th{background:#f5f5f5}
+    .ok{color:green;font-weight:bold}
+  </style>
+</head>
+<body>
+  <h2>Dashboard DHT11 (via MQTT)</h2>
+  <p>Actualisation auto : <span class="ok">toutes les 2 secondes</span></p>
+
+  <div class="cards">
+    <div class="card">
+      <h3>Température</h3>
+      <div style="font-size:38px" id="temp">--</div>
+    </div>
+    <div class="card">
+      <h3>Humidité</h3>
+      <div style="font-size:38px" id="hum">--</div>
+    </div>
+    <div class="card">
+      <h3>Date/Heure</h3>
+      <div id="dt">--</div>
+    </div>
+  </div>
+
+  <h3>Dernières mesures</h3>
+  <table>
+    <thead>
+      <tr><th>Date</th><th>Temp (°C)</th><th>Hum (%)</th></tr>
+    </thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+<script>
+async function refresh(){
+  const r = await fetch("/api/dht/json/");
+  const data = await r.json();
+
+  if(data.latest){
+    document.getElementById("temp").textContent = data.latest.temp.toFixed(1) + " °C";
+    document.getElementById("hum").textContent  = data.latest.hum.toFixed(1) + " %";
+    document.getElementById("dt").textContent   = data.latest.dt;
+  }
+
+  const tbody = document.getElementById("rows");
+  tbody.innerHTML = "";
+  data.last.forEach(x=>{
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${x.dt}</td><td>${x.temp}</td><td>${x.hum}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>
+<hr>
+<h3>Commande LED (via MQTT)</h3>
+
+<button onclick="sendLed('ON')" style="background:green;color:white;padding:10px;">
+  LED ON
+</button>
+
+<button onclick="sendLed('OFF')" style="background:red;color:white;padding:10px;">
+  LED OFF
+</button>
+
+<p id="led_status"></p>
+
+<script>
+function sendLed(cmd) {
+  fetch(`/api/led/?cmd=${cmd}`)
+    .then(response => response.json())
+    .then(data => {
+      if (data.status === "ok") {
+        document.getElementById("led_status").innerText =
+          "Commande envoyée : " + data.cmd;
+      } else {
+        document.getElementById("led_status").innerText =
+          "Erreur d'envoi";
+      }
+    });
+}
+</script>

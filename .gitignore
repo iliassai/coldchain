@@ -12,6 +12,8 @@ db.sqlite3-journal
 db-v2.sqlite3
 db-v2.sqlite3-journal
 firmware/**/secrets.h
+temp/secrets.h
+temp/**/secrets.h
 media
 
 # If your build process includes running collectstatic, then you probably don't need or want to include staticfiles/
