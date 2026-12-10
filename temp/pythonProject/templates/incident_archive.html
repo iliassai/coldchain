@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Archives des incidents</title>
+  <style>
+    body{font-family:Arial,sans-serif;background:#f6f8fb;margin:0;padding:30px;color:#1f2d3d}
+    .box{background:#fff;padding:20px;border-radius:12px;box-shadow:0 4px 12px rgba(0,0,0,.08);overflow:auto}
+    table{width:100%;border-collapse:collapse;margin-top:12px;min-width:700px}
+    th,td{padding:10px;border-bottom:1px solid #eaeaea;text-align:left;vertical-align:top}
+    th{background:#f2f5ff}
+    a{color:#1f6feb;text-decoration:none}
+    a:hover{text-decoration:underline}
+    .muted{color:#666}
+  </style>
+</head>
+<body>
+  <a href="/">← Retour au dashboard</a>
+  <h1>Archives des incidents (fermés)</h1>
+  <p class="muted">Historique des incidents de température clôturés (hors plage 2–8 °C).</p>
+
+  <div class="box">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Date début</th>
+          <th>Date fin</th>
+          <th>Température max</th>
+          <th>Compteur</th>
+          <th>Détails</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for inc in incidents %}
+        <tr>
+          <td>#{{ inc.id }}</td>
+          <td>{{ inc.start_at|date:"d/m/Y H:i:s" }}</td>
+          <td>{{ inc.end_at|date:"d/m/Y H:i:s"|default:"-" }}</td>
+          <td>{% if inc.max_temp is not None %}{{ inc.max_temp }} °C{% else %}-{% endif %}</td>
+          <td>{{ inc.counter }}</td>
+          <td><a href="{% url 'incident_detail' inc.id %}">Voir</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6">Aucun incident archivé.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</body>
+</html>

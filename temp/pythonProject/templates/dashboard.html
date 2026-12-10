@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Dashboard Température & Humidité (DHT11)</title>
+  <style>
+    body { font-family: Arial, sans-serif; background:#f4f7fa; margin:0; padding:0; color:#1f2d3d; }
+    h1 { text-align:center; margin-top:30px; margin-bottom: 8px; }
+    .subtitle { text-align:center; color:#5f6b76; margin:0 0 20px; }
+    .top-links { text-align:center; margin-top:10px; }
+    .top-links a { color:#2f86e0; text-decoration:none; font-weight:bold; }
+    .top-links a:hover { text-decoration:underline; }
+
+    .cards { display:flex; justify-content:center; gap:30px; margin-top:30px; flex-wrap:wrap; padding:0 16px; }
+    .card {
+      width:260px; background:white; border-radius:10px; padding:20px; text-align:center;
+      box-shadow:0 4px 10px rgba(0,0,0,0.1);
+    }
+    .card-title { background:#4da3ff; color:white; padding:8px; border-radius:6px; margin-bottom:15px; font-weight:bold; }
+    .card-value { font-size:32px; font-weight:bold; }
+    .card-time { color:gray; margin:10px 0; min-height: 20px; }
+
+    .btn {
+      margin-top:15px; padding:8px 15px; background:#4da3ff; color:white;
+      border:0; border-radius:6px; cursor:pointer;
+    }
+    .btn:hover { background:#2f86e0; }
+    .btn:disabled { opacity:.6; cursor:not-allowed; }
+
+    /* Incidents */
+    .incident-box {
+      width: min(920px, calc(100% - 32px)); margin: 30px auto; background:white; border-radius:10px;
+      padding:18px 20px; box-shadow:0 4px 10px rgba(0,0,0,0.08); box-sizing:border-box;
+    }
+    .incident-title { font-weight:bold; margin-bottom:10px; font-size:18px; }
+    .badge { display:inline-block; padding:6px 10px; border-radius:999px; font-size:13px; color:white; margin-left:8px; vertical-align:middle; }
+    .ok { background:#2ecc71; }
+    .alert { background:#e74c3c; }
+    .line { margin:8px 0; color:#333; }
+    .muted { color:#666; font-size: 13px; }
+
+    .ops { margin-top:12px; display:flex; gap:10px; flex-wrap:wrap; }
+    .op-card {
+      flex: 1; min-width: 240px; background:#f7fbff; border:1px solid #dbe9ff;
+      border-radius:8px; padding:12px; box-sizing:border-box;
+    }
+    .op-name { font-weight:bold; margin-bottom:8px; }
+    .hidden { display:none; }
+    .row { margin:8px 0; text-align:left; }
+    textarea { width:100%; min-height:70px; resize:vertical; padding:8px; border-radius:6px; border:1px solid #cfe3ff; box-sizing:border-box; font-family: inherit; }
+    label { user-select:none; }
+    .validated-box { margin-top:12px; padding:10px; border-radius:8px; background:#ffffff; border:1px dashed #cfe3ff; }
+    .small { font-size: 13px; color:#555; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+    .status-msg { min-height: 18px; margin-top: 8px; font-size: 13px; color:#2f6f3e; }
+    .status-msg.error { color:#b23b2f; }
+  </style>
+</head>
+<body>
+
+<h1>Dashboard Température & Humidité (DHT11)</h1>
+<p class="subtitle">Supervision de la chaîne du froid (plage normale : 2°C à 8°C)</p>
+<div class="top-links"><a href="/incident/archive/">Voir l'archive des incidents</a></div>
+
+<div class="cards">
+  <!-- Température -->
+  <div class="card">
+    <div class="card-title">Température</div>
+    <div class="card-value" id="temp">-- °C</div>
+    <div class="card-time" id="temp-time">--</div>
+    <button class="btn" onclick="location.href='/graph_temp/'">Voir graphe température</button>
+  </div>
+
+  <!-- Humidité -->
+  <div class="card">
+    <div class="card-title">Humidité</div>
+    <div class="card-value" id="hum">-- %</div>
+    <div class="card-time" id="hum-time">--</div>
+    <button class="btn" onclick="location.href='/graph_hum/'">Voir graphe humidité</button>
+  </div>
+</div>
+
+<!-- Incidents -->
+<div class="incident-box">
+  <div class="incident-title">
+    Incidents (Température hors plage 2–8 °C)
+    <span id="incident-badge" class="badge ok">OK</span>
+  </div>
+
+  <div class="line">Statut : <b id="incident-status">Pas d’incident</b></div>
+  <div class="line">Compteur d’alertes : <b id="incident-counter">0</b></div>
+  <div class="line muted">Le compteur augmente à chaque nouvelle mesure reçue pendant un incident. Il revient à 0 quand la température redevient normale.</div>
+  <div class="line muted" id="incident-meta">Aucun incident ouvert en base.</div>
+
+  <div class="ops">
+    <!-- OP1 -->
+    <div id="op1" class="op-card hidden">
+      <div class="op-name">Opérateur 1</div>
+      <div class="row">
+        <label><input type="checkbox" id="op1_ack"> Accusé de réception (cocher)</label>
+      </div>
+      <div class="row">
+        <div class="small">Commentaire (optionnel)</div>
+        <textarea id="op1_comment" placeholder="Votre commentaire..."></textarea>
+      </div>
+      <button class="btn" id="op1_save" type="button">Valider Opérateur 1</button>
+      <div class="status-msg" id="op1_msg"></div>
+      <div class="validated-box">
+        <div class="small"><b>Dernière validation :</b> <span id="op1_status" class="mono">-</span></div>
+        <div class="small"><b>Accusé :</b> <span id="op1_ack_status" class="mono">Non validé</span></div>
+        <div class="small"><b>Commentaire validé :</b></div>
+        <div id="op1_show" class="small">-</div>
+      </div>
+    </div>
+
+    <!-- OP2 -->
+    <div id="op2" class="op-card hidden">
+      <div class="op-name">Opérateur 2</div>
+      <div class="row">
+        <label><input type="checkbox" id="op2_ack"> Accusé de réception (cocher)</label>
+      </div>
+      <div class="row">
+        <div class="small">Commentaire (optionnel)</div>
+        <textarea id="op2_comment" placeholder="Votre commentaire..."></textarea>
+      </div>
+      <button class="btn" id="op2_save" type="button">Valider Opérateur 2</button>
+      <div class="status-msg" id="op2_msg"></div>
+      <div class="validated-box">
+        <div class="small"><b>Dernière validation :</b> <span id="op2_status" class="mono">-</span></div>
+        <div class="small"><b>Accusé :</b> <span id="op2_ack_status" class="mono">Non validé</span></div>
+        <div class="small"><b>Commentaire validé :</b></div>
+        <div id="op2_show" class="small">-</div>
+      </div>
+    </div>
+
+    <!-- OP3 -->
+    <div id="op3" class="op-card hidden">
+      <div class="op-name">Opérateur 3</div>
+      <div class="row">
+        <label><input type="checkbox" id="op3_ack"> Accusé de réception (cocher)</label>
+      </div>
+      <div class="row">
+        <div class="small">Commentaire (optionnel)</div>
+        <textarea id="op3_comment" placeholder="Votre commentaire..."></textarea>
+      </div>
+      <button class="btn" id="op3_save" type="button">Valider Opérateur 3</button>
+      <div class="status-msg" id="op3_msg"></div>
+      <div class="validated-box">
+        <div class="small"><b>Dernière validation :</b> <span id="op3_status" class="mono">-</span></div>
+        <div class="small"><b>Accusé :</b> <span id="op3_ack_status" class="mono">Non validé</span></div>
+        <div class="small"><b>Commentaire validé :</b></div>
+        <div id="op3_show" class="small">-</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="/static/js/dashboard.js"></script>
+</body>
+</html>

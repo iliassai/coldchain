@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Détails Incident</title>
+  <style>
+    body{font-family:Arial,sans-serif;background:#f6f8fb;margin:0;padding:30px;color:#1f2d3d}
+    .box{background:#fff;padding:20px;border-radius:12px;box-shadow:0 4px 12px rgba(0,0,0,.08);max-width:900px}
+    .row{margin:8px 0;line-height:1.4}
+    b{display:inline-block;width:220px;vertical-align:top}
+    a{color:#1f6feb;text-decoration:none}
+    a:hover{text-decoration:underline}
+    hr{border:0;border-top:1px solid #e8e8e8;margin:16px 0}
+    .badge{display:inline-block;padding:4px 10px;border-radius:999px;color:#fff;font-size:12px}
+    .open{background:#e74c3c}.closed{background:#2ecc71}
+    .comment{white-space:pre-wrap}
+  </style>
+</head>
+<body>
+  <a href="{% url 'incident_archive' %}">← Retour aux archives</a>
+  <h1>Détails incident #{{ incident.id }}</h1>
+
+  <div class="box">
+    <div class="row"><b>Statut :</b>
+      {% if incident.is_open %}
+        <span class="badge open">OUVERT</span>
+      {% else %}
+        <span class="badge closed">FERMÉ</span>
+      {% endif %}
+    </div>
+    <div class="row"><b>Date de début :</b> {{ incident.start_at|date:"d/m/Y H:i:s" }}</div>
+    <div class="row"><b>Date de fin :</b> {{ incident.end_at|date:"d/m/Y H:i:s"|default:"-" }}</div>
+    <div class="row"><b>Température maximale :</b> {% if incident.max_temp is not None %}{{ incident.max_temp }} °C{% else %}-{% endif %}</div>
+    <div class="row"><b>Compteur d'alertes :</b> {{ incident.counter }}</div>
+
+    <hr>
+    <h2>Opérateurs</h2>
+
+    <div class="row"><b>Opérateur 1 - Accusé :</b> {% if incident.op1_ack %}Oui{% else %}Non{% endif %}</div>
+    <div class="row"><b>Opérateur 1 - Commentaire :</b> <span class="comment">{{ incident.op1_comment|default:"-" }}</span></div>
+    <div class="row"><b>Opérateur 1 - Date validation :</b> {{ incident.op1_saved_at|date:"d/m/Y H:i:s"|default:"-" }}</div>
+
+    <hr>
+    <div class="row"><b>Opérateur 2 - Accusé :</b> {% if incident.op2_ack %}Oui{% else %}Non{% endif %}</div>
+    <div class="row"><b>Opérateur 2 - Commentaire :</b> <span class="comment">{{ incident.op2_comment|default:"-" }}</span></div>
+    <div class="row"><b>Opérateur 2 - Date validation :</b> {{ incident.op2_saved_at|date:"d/m/Y H:i:s"|default:"-" }}</div>
+
+    <hr>
+    <div class="row"><b>Opérateur 3 - Accusé :</b> {% if incident.op3_ack %}Oui{% else %}Non{% endif %}</div>
+    <div class="row"><b>Opérateur 3 - Commentaire :</b> <span class="comment">{{ incident.op3_comment|default:"-" }}</span></div>
+    <div class="row"><b>Opérateur 3 - Date validation :</b> {{ incident.op3_saved_at|date:"d/m/Y H:i:s"|default:"-" }}</div>
+  </div>
+</body>
+</html>

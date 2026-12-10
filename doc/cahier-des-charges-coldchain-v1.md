@@ -1,0 +1,709 @@
+# Cahier des charges — Cold Chain Monitoring
+
+**Version :** 1.0  
+**Date :** 8 décembre 2026  
+**Statut :** Proposition à valider par l'encadrant  
+**Objet :** Supervision de la chaîne du froid, détection d'incidents et gestion des alertes  
+**Équipe projet :** Cold Chain  
+**Document de référence :** `Cahier des charges - Cold Chain Monitoring.pdf`
+
+---
+
+## 1. Résumé exécutif
+
+Cold Chain Monitoring est une application de supervision destinée aux enceintes frigorifiques contenant des produits thermosensibles. Le système acquiert périodiquement la température et l'humidité de chaque réfrigérateur, détecte automatiquement les dépassements de l'intervalle autorisé, crée un incident, puis notifie les opérateurs selon une escalade progressive dans le temps.
+
+Le présent document précise le périmètre, les règles métier, les exigences fonctionnelles et non fonctionnelles, l'architecture technique proposée, les livrables et les critères de recette de la solution. Il constitue la référence commune entre l'équipe projet et l'encadrant.
+
+La proposition retient une architecture Django / Django REST Framework, un capteur ESP8266 avec DHT11, une base SQLite en développement et PostgreSQL en production, un tableau de bord web, des exports CSV, une journalisation d'audit et des notifications Telegram pour la première version. La notification mobile native est proposée en évolution ultérieure, après validation de sa faisabilité.
+
+Le TP fourni par l'encadrant a servi de base pédagogique. Le présent cahier des charges reprend son cœur métier — plage 2–8 °C, création et clôture d'incident, accusé de réception et commentaire, archive — tout en remplaçant les simplifications du TP par les règles cibles du cahier des charges initial, notamment l'escalade temporelle des opérateurs, la gestion multi-réfrigérateurs, la traçabilité et les notifications.
+
+---
+
+## 2. Contexte et enjeux
+
+La chaîne du froid impose de maintenir des produits thermosensibles dans une plage de température contrôlée. Une dérive non détectée peut entraîner une perte de qualité, un risque sanitaire, une perte financière ou une non-conformité réglementaire.
+
+Le projet vise à fournir :
+
+- une surveillance continue et fiable des enceintes frigorifiques ;
+- une détection automatique et rapide des dépassements ;
+- une alerte progressive des bons interlocuteurs ;
+- une trace complète des mesures, des incidents et des actions humaines ;
+- une capacité d'analyse et d'export des données.
+
+Le système ne pilote pas le réfrigérateur et n'assure pas la maintenance matérielle des capteurs. Il fournit une base technique de supervision, sans prétendre à une certification réglementaire (HACCP, ISO, etc.).
+
+---
+
+## 3. Objectifs
+
+### 3.1 Objectif général
+
+Fournir une application web fiable permettant de surveiller la température et l'humidité de plusieurs réfrigérateurs, de détecter les incidents, de notifier les opérateurs selon une escalade temporelle et de conserver un historique exploitable.
+
+### 3.2 Objectifs spécifiques
+
+- Acquérir les mesures de température et d'humidité de chaque capteur toutes les 20 minutes.
+- Configurer un intervalle de température autorisé global ou spécifique à un réfrigérateur.
+- Créer automatiquement un incident lorsqu'une mesure sort de l'intervalle autorisé.
+- Notifier le niveau 1 dès l'ouverture, le niveau 2 après 1 heure et le niveau 3 après 2 heures, puis rappeler chaque niveau toutes les 20 minutes tant que l'incident reste ouvert.
+- Permettre à un opérateur d'accuser réception d'une notification et d'y ajouter un commentaire.
+- Conserver un journal consultable des incidents, notifications, accusés de réception et commentaires.
+- Afficher un tableau de bord avec les dernières mesures et l'évolution temporelle sur une plage de dates.
+- Exporter les mesures et les incidents au format CSV.
+- Gérer les comptes, les rôles et les droits selon le principe du moindre privilège.
+- Tracer les actions significatives dans un journal d'audit non modifiable par les opérateurs.
+- Détecter un capteur muet après 40 minutes sans mesure reçue.
+
+### 3.3 Démarche pédagogique
+
+Le TP fourni a permis de valider progressivement la logique métier : détection d'incident, affichage des opérateurs, accusé de réception, persistance et archive. Le présent cahier des charges formalise la version cible du projet et explicite les écarts assumés par rapport aux simplifications pédagogiques du TP.
+
+---
+
+## 4. Périmètre
+
+### 4.1 Périmètre inclus
+
+- Acquisition et stockage des mesures de température et d'humidité.
+- Gestion de plusieurs réfrigérateurs et de plusieurs capteurs.
+- Configuration d'un intervalle de température global ou par réfrigérateur.
+- Détection et cycle de vie des incidents de température.
+- Détection des capteurs muets.
+- Notifications avec escalade temporelle.
+- Accusé de réception et commentaires des opérateurs.
+- Journal des incidents et chronologie complète.
+- Tableau de bord de supervision et historique avec filtre de dates.
+- Export CSV des mesures et des incidents.
+- Gestion des comptes, des rôles et des permissions.
+- Journal d'audit des actions significatives.
+- Authentification des utilisateurs et des capteurs.
+- Documentation fonctionnelle et technique.
+- Tests automatisés et scénario de démonstration.
+
+### 4.2 Périmètre exclu
+
+- Pilotage, régulation ou commande à distance du réfrigérateur.
+- Maintenance matérielle des capteurs.
+- Application mobile native complète dans la première version : Telegram assure le canal de notification initial ; la notification mobile native est proposée en évolution.
+- Analytique avancée de type BI.
+- Multi-tenant, gestion par organisation ou par client.
+- Certification réglementaire HACCP, ISO ou équivalente.
+- Import des anciennes mesures du modèle `Dht11`.
+- Suppression automatique des données historiques.
+- Supervision temps réel par WebSocket dans la première version.
+
+### 4.3 Hypothèses et arbitrages proposés
+
+| Sujet | Proposition | Justification |
+|---|---|---|
+| Canal de notification V1 | Telegram | Canal prévu comme solution de secours dans le cahier des charges initial ; il est simple à mettre en œuvre et testable localement. |
+| Application mobile | V2 | La faisabilité et le temps de développement d'une application mobile avec notifications push doivent être validés avec l'encadrant. |
+| Gestion des comptes V1 | Interface d'administration Django | Permet de livrer rapidement la création, la modification, la désactivation et l'attribution des rôles. Une interface dédiée pourra suivre. |
+| Base de données | SQLite en développement, PostgreSQL en production | SQLite simplifie le prototypage local ; PostgreSQL est requis pour les accès concurrents et le déploiement. |
+| Seuils | 2–8 °C par défaut, configurables | La plage 2–8 °C est la règle métier de référence ; elle doit pouvoir être adaptée par réfrigérateur. |
+| Capteur muet | Inclus à 40 minutes | Correspond à deux cycles de mesure manquants ; règle à confirmer avec l'encadrant. |
+| Données historiques | Conservation indéfinie | Pas de purge automatique dans la première version. |
+
+---
+
+## 5. Acteurs et rôles
+
+### 5.1 Acteurs
+
+| Acteur | Rôle | Besoins principaux |
+|---|---|---|
+| **Administrateur** | Exploitation et administration technique | Gérer les comptes, les rôles et les droits ; assister le N3 sur les réfrigérateurs, capteurs et seuils ; superviser en lecture seule, consulter l'historique, les exports et l'audit. Il n'accuse pas réception et ne commente pas les incidents. |
+| **Opérateur niveau 1 (N1)** | Profil le plus technique, premier notifié | Consulter le dashboard, accuser réception, commenter, suivre les incidents ouverts. |
+| **Opérateur niveau 2 (N2)** | Responsable intermédiaire | Mêmes droits que N1 ; notifié après 1 heure si l'incident n'est pas résolu. |
+| **Opérateur niveau 3 (N3)** | Directeur général | Droits de N1 et N2, plus l'historique, l'export CSV, la configuration des seuils et la gestion des équipements. |
+| **Capteur / passerelle IoT** | Envoi des mesures | S'authentifier, publier des mesures de température et d'humidité de manière fiable et idempotente. |
+| **Système / ordonnanceur** | Traitement automatique | Créer les incidents, planifier et envoyer les notifications, marquer les acquittements manqués, détecter les capteurs muets. |
+
+> Le niveau 3 pilote le métier et les équipements ; l'administrateur reste responsable des comptes, des rôles et de l'exploitation technique. L'administrateur observe les incidents en lecture seule et n'intervient pas dans leur traitement.
+
+### 5.2 Matrice des droits
+
+| Capacité | Admin | N1 | N2 | N3 |
+|---|:---:|:---:|:---:|:---:|
+| Consulter le monitoring et les incidents ouverts | Oui (lecture) | Oui | Oui | Oui |
+| Accuser réception et commenter une notification | Non | Oui | Oui | Oui |
+| Recevoir les notifications d'escalade | Non | Dès t = 0 | Dès t = 1 h | Dès t = 2 h |
+| Consulter l'historique des incidents et des mesures | Oui (lecture) | Non | Non | Oui |
+| Exporter les mesures et incidents en CSV | Oui (lecture) | Non | Non | Oui |
+| Configurer l'intervalle de température | Oui | Non | Non | Oui |
+| Gérer les réfrigérateurs et les capteurs | Oui | Non | Non | Oui |
+| Gérer les comptes et les rôles | Oui | Non | Non | Non |
+| Consulter le journal d'audit | Oui (lecture) | Non | Non | Non |
+
+Les accès de l'administrateur au monitoring, à l'historique, aux exports et à l'audit sont en **lecture seule** : il ne peut ni acquitter, ni commenter, ni clôturer un incident.
+
+Le niveau 3 dispose par défaut de deux capacités de gestion : l'édition des seuils et la gestion des équipements. L'administrateur les conserve pour l'exploitation et l'assistance. Aucune de ces capacités ne confère la gestion des comptes, le rôle administrateur ou les droits de superutilisateur Django.
+
+---
+
+## 6. Besoins fonctionnels
+
+| ID | Fonction | Priorité | Description synthétique |
+|---|---|:---:|---|
+| **F1** | Acquisition des mesures | Must | Relever et enregistrer la température et l'humidité de chaque réfrigérateur toutes les 20 minutes. |
+| **F2** | Définition de l'intervalle | Must | Définir un intervalle de température autorisé global ou spécifique à un réfrigérateur. |
+| **F3** | Détection d'incident | Must | Créer automatiquement un incident lorsqu'une mesure sort de l'intervalle. |
+| **F4** | Notification avec escalade | Must | Notifier N1, N2 et N3 selon le calendrier d'escalade, puis rappeler toutes les 20 minutes. |
+| **F5** | Accusé de réception | Must | Accuser réception d'une notification et ajouter un commentaire, sans arrêter les notifications ni l'escalade. |
+| **F6** | Journal des incidents | Must | Conserver et consulter l'historique complet des incidents, notifications, accusés et commentaires. |
+| **F7** | Dashboard de monitoring | Must | Afficher les dernières mesures et l'évolution de la température sur une plage de dates. |
+| **F8** | Export CSV | Must | Exporter les mesures et les incidents filtrés au format CSV. |
+| **F9** | Gestion des comptes | Must | Créer, modifier et désactiver les comptes, attribuer les rôles, conserver l'historique. |
+| **F10** | Traçabilité | Must | Journaliser toute action significative avec auteur, date et objet concerné. |
+| **F11** | Détection de capteur muet | Should / à valider | Créer un incident lorsqu'aucune mesure n'est reçue pendant 40 minutes. |
+
+### 6.1 F1 — Acquisition des mesures
+
+- Chaque capteur relève la température et l'humidité toutes les 20 minutes.
+- Chaque mesure est associée à un capteur, donc à un réfrigérateur.
+- Le capteur s'authentifie avec un identifiant de credential révocable ; le secret n'est jamais stocké en clair côté serveur.
+- Chaque mesure porte un identifiant d'idempotence stable. Un rejeu avec la même clé et le même contenu renvoie la mesure existante sans créer de doublon. Une réutilisation de la même clé avec un contenu différent est rejetée.
+- Le serveur conserve l'horodatage de la mesure fourni par le capteur (`measured_at`) et l'horodatage de réception (`received_at`).
+- Les dates sont stockées et échangées en UTC, au format ISO 8601.
+- Une mesure horodatée trop loin dans le futur est rejetée. La tolérance proposée est de 5 minutes.
+- Une mesure reçue par le serveur est persistée. En cas d'échec réseau, le firmware réessaie la même mesure avec la même clé d'idempotence.
+- Les mesures en retard ou hors ordre restent conservées pour l'historique, mais ne pilotent pas l'état courant de l'incident si elles sont plus anciennes que la dernière mesure traitée.
+
+### 6.2 F2 — Définition de l'intervalle de température
+
+- L'administrateur ou un opérateur N3 définit un intervalle `[min, max]`.
+- L'intervalle peut être global (valeur par défaut pour tous les réfrigérateurs) ou spécifique à un réfrigérateur.
+- En cas de conflit, l'intervalle spécifique au réfrigérateur prévaut sur l'intervalle global.
+- Les intervalles sont datés et versionnés : une modification ne réécrit pas les incidents passés.
+- Un nouvel intervalle prend effet à partir de sa date d'application. La prochaine mesure acceptée et chronologiquement plus récente est évaluée avec l'intervalle effectif à sa date.
+- `min < max` est obligatoire.
+- Les périodes d'application d'un même périmètre ne peuvent pas se chevaucher.
+- Une mesure est rejetée si aucun intervalle effectif n'existe pour le réfrigérateur au moment de la mesure.
+
+### 6.3 F3 — Détection et cycle de vie des incidents
+
+- L'évaluation est faite à chaque nouvelle mesure acceptée et chronologiquement plus récente.
+- Une température strictement inférieure au minimum ou strictement supérieure au maximum ouvre un incident.
+- Les bornes sont incluses : une température égale au minimum ou au maximum est considérée dans la plage.
+- Un seul incident de température ouvert à la fois est autorisé par réfrigérateur et par type d'incident.
+- L'incident conserve la mesure déclenchante et une copie de l'intervalle appliqué.
+- Une nouvelle mesure hors plage pendant un incident ouvert ne crée pas de doublon.
+- Une mesure plus récente et dans la plage clôture l'incident : statut `RESOLVED`, date de fin et mesure de résolution renseignées.
+- Une mesure rejouée ou une mesure obsolète ne modifie pas l'état de l'incident.
+- L'accusé de réception ne clôture pas l'incident et n'interrompt pas les notifications.
+- Un administrateur ne peut pas clôturer manuellement un incident de température : la résolution exige une mesure valide du capteur. Il ne peut pas non plus accuser réception ou commenter à la place d'un opérateur. Un mode de simulation administrateur est prévu pour les tests et la démonstration.
+- Le nombre de mesures hors plage peut être calculé pour l'affichage, mais il ne remplace pas la règle temporelle d'escalade.
+
+### 6.4 F4 — Notification avec escalade
+
+- N1 est notifié dès l'ouverture de l'incident (`t = 0`).
+- N2 est notifié à partir de `t = 1 heure`.
+- N3 est notifié à partir de `t = 2 heures`.
+- Chaque niveau atteint est rappelé toutes les 20 minutes tant que l'incident reste ouvert.
+- L'accusé de réception n'arrête ni les rappels ni l'escalade.
+- Chaque notification est enregistrée individuellement : destinataire, niveau, canal, destination, date planifiée, échéance d'acquittement, statut d'envoi, tentatives et erreur éventuelle.
+- Une notification envoyée sans accusé de réception à l'échéance de 20 minutes est marquée comme manquée.
+- Une notification planifiée mais non encore envoyée est annulée si l'incident est résolu avant son envoi.
+- En cas de retard de l'ordonnanceur, seule la dernière échéance due est envoyée ; les échéances historiques dépassées ne sont pas toutes rejouées.
+- Les erreurs temporaires d'envoi sont réessayées avec un délai borné. Les échecs définitifs sont enregistrés.
+- Le canal de la V1 est Telegram. La notification mobile native est une évolution V2.
+- Les administrateurs ne reçoivent pas les notifications d'escalade opérateur.
+
+**Calendrier de référence :**
+
+| Opérateur | Première notification | Fréquence | Exemple à t = 1 h 20 |
+|---|---|---|---|
+| Niveau 1 | t = 0 | Toutes les 20 min | 5 notifications (0, 20, 40, 60, 80 min) |
+| Niveau 2 | t = 1 h | Toutes les 20 min | 2 notifications (60, 80 min) |
+| Niveau 3 | t = 2 h | Toutes les 20 min | 0 notification |
+
+### 6.5 F5 — Accusé de réception et commentaires
+
+- Un opérateur ne peut accuser réception que d'une notification qui lui est destinée.
+- L'administrateur ne reçoit pas de notification d'incident et ne peut ni acquitter ni commenter un incident : son accès au traitement des incidents est en lecture seule.
+- Un accusé de réception est enregistré avec l'auteur et l'horodatage.
+- Un même utilisateur ne peut accuser qu'une seule fois la même notification ; un nouvel appel renvoie l'accusé existant.
+- Un commentaire ne peut être ajouté qu'après l'accusé de réception de la notification concernée.
+- L'accusé et le commentaire sont visibles dans la chronologie de l'incident pour tous les utilisateurs autorisés à voir cet incident.
+- Les accusés et commentaires sont des enregistrements historiques non modifiables par les opérateurs.
+- L'accusé de réception ne clôture pas l'incident et ne supprime pas les rappels suivants.
+
+### 6.6 F6 — Journal des incidents
+
+- Le système conserve tous les incidents, ouverts et résolus.
+- La liste des incidents est filtrable par statut, type, réfrigérateur et plage de dates.
+- Le détail d'un incident contient : réfrigérateur, capteur, type, statut, date de début, date de fin, mesure déclenchante, mesure de résolution et intervalle appliqué.
+- La chronologie contient : ouverture, notifications planifiées/envoyées/manquées, accusés de réception, commentaires et résolution.
+- Les niveaux N1 et N2 ne voient que les incidents ouverts. Le niveau N3 et l'administrateur peuvent consulter l'historique résolu.
+- Les incidents de test sont masqués par défaut et accessibles explicitement pour les tests de démonstration.
+
+### 6.7 F7 — Dashboard de monitoring
+
+- Affichage de la dernière température et de la dernière humidité par réfrigérateur.
+- Affichage de l'âge de la dernière mesure et de l'heure de la mesure.
+- Affichage d'un statut clair : `OK` ou `ALERTE`.
+- Affichage des incidents ouverts et de leur niveau d'escalade.
+- Courbe d'évolution de la température en fonction de la date, avec choix de la plage de dates.
+- Filtres par réfrigérateur et par période.
+- Interface en français, lisible sur ordinateur et sur mobile.
+- Rafraîchissement périodique raisonnable ou actualisation manuelle ; l'API reste la source de vérité.
+- Alignement du rafraîchissement sur le rythme des mesures (20 minutes) pour éviter un polling excessif.
+
+### 6.8 F8 — Export CSV
+
+- Export des mesures filtrées par réfrigérateur, capteur et plage de dates.
+- Export des incidents filtrés par statut, type, réfrigérateur et plage de dates.
+- Le fichier contient les mêmes données que celles affichées selon les filtres.
+- Les exports sont réservés au niveau 3 et à l'administrateur.
+- Le fichier est compatible avec un tableur courant (séparateur et encodage documentés).
+- L'export est produit de manière sûre, sans exposer de secrets ni de données d'autres organisations.
+
+### 6.9 F9 — Gestion des comptes
+
+- L'administrateur crée, modifie et désactive les comptes.
+- L'administrateur attribue le rôle : `ADMIN`, `OPERATOR_1`, `OPERATOR_2` ou `OPERATOR_3`.
+- La désactivation est préférée à la suppression afin de conserver l'historique.
+- Les actions de création, modification, désactivation et changement de rôle sont tracées.
+- En V1, la gestion s'effectue via l'interface d'administration Django. Une interface dédiée pourra être ajoutée ultérieurement.
+- Un opérateur N1, N2 ou N3 ne peut pas gérer les comptes ni les rôles.
+- Les parcours d'invitation et de réinitialisation de mot de passe sont définis avant la mise en production.
+
+### 6.10 F10 — Traçabilité
+
+- Toute action significative produit un événement d'audit horodaté, avec acteur (utilisateur ou système), action, type d'objet, identifiant de l'objet et métadonnées utiles.
+- Les actions concernées incluent au minimum : connexions, changements d'intervalle, notifications envoyées, accusés de réception, modifications de comptes et transitions d'incident.
+- Les événements d'audit sont append-only : ils ne peuvent être ni modifiés ni supprimés par les opérateurs.
+- Les secrets, mots de passe, jetons et credentials sont exclus des métadonnées d'audit.
+- Le journal d'audit est consultable par l'administrateur avec des filtres.
+
+### 6.11 F11 — Détection de capteur muet
+
+- Un incident de type « capteur muet » est créé lorsqu'aucune mesure n'a été reçue d'un capteur pendant 40 minutes, soit deux cycles de 20 minutes manquants.
+- Un seul incident de silence ouvert à la fois est autorisé par capteur.
+- L'incident est résolu à la prochaine mesure valide du capteur.
+- L'escalade et les notifications utilisent le même calendrier que les incidents de température.
+- Une mesure de reprise peut ouvrir en parallèle un incident de température si elle est hors plage.
+- Les ticks répétés de l'ordonnanceur ne créent pas d'incidents en double.
+- Cette règle est proposée pour inclusion ; elle reste à confirmer avec l'encadrant.
+
+---
+
+## 7. Règles de gestion détaillées
+
+### 7.1 Cycle de vie d'un incident de température
+
+```text
+Aucun incident ouvert
+        |
+        | mesure hors plage (T < min ou T > max)
+        v
+Incident OUVERT  --- mesure hors plage suivante ---> reste OUVERT (pas de doublon)
+        |
+        | mesure plus récente dans la plage (min <= T <= max)
+        v
+Incident RÉSOLU (resolved_at + mesure de résolution)
+```
+
+Règles complémentaires :
+
+- Un incident est identifié par son réfrigérateur, son type et son statut.
+- Une mesure obsolète ne peut pas clôturer un incident déclenché par une mesure plus récente.
+- Un rejeu idempotent ne rejoue pas la logique d'incident.
+- L'accusé de réception est indépendant du cycle de vie.
+
+### 7.2 Escalade et rappels
+
+- Ancre temporelle : date de début de l'incident (`started_at`).
+- Échéances : `started_at + décalage du niveau + n × 20 minutes`, avec un décalage de 0, 60 ou 120 minutes.
+- Tous les temps sont en UTC.
+- Un incident résolu annule les envois futurs et les fenêtres d'acquittement encore ouvertes.
+- Un accusé de réception ne supprime pas les rappels suivants.
+- Si l'ordonnanceur est en retard, seule la dernière échéance due est matérialisée ; les échéances plus anciennes sont considérées comme manquées ou ignorées.
+
+### 7.3 États d'une notification
+
+**Statut d'envoi :**
+
+- `SCHEDULED` : planifiée, pas encore envoyée.
+- `SENT` : envoyée au fournisseur.
+- `FAILED` : échec définitif après tentatives.
+- `CANCELLED` : annulée (incident résolu, fenêtre expirée, etc.).
+
+**Statut d'acquittement :**
+
+- `NOT_SENT` : pas encore envoyée.
+- `PENDING` : envoyée, en attente d'accusé.
+- `ACKNOWLEDGED` : accusée par le destinataire.
+- `MISSED` : échéance dépassée sans accusé.
+- `CANCELLED` : annulée.
+
+### 7.4 Horodatage, idempotence et données obsolètes
+
+- `measured_at` : date/heure de la mesure selon le capteur.
+- `received_at` : date/heure de réception côté serveur.
+- Les deux sont conservés pour le diagnostic.
+- Une mesure trop future est rejetée.
+- Une mesure en retard est conservée mais ne pilote pas l'état courant si elle est plus ancienne que la dernière mesure traitée.
+- La clé d'idempotence est unique par capteur.
+- Un rejeu identique renvoie la mesure existante ; une réutilisation conflictuelle est rejetée avec un code 409.
+
+### 7.5 Changement d'intervalle
+
+- Un changement d'intervalle est prospectif : il ne réécrit ni les mesures ni les incidents passés.
+- La prochaine mesure acceptée et plus récente est évaluée avec le nouvel intervalle.
+- Un élargissement d'intervalle ne clôture pas un incident sans nouvelle mesure.
+- Un rétrécissement d'intervalle peut ouvrir un incident à la prochaine mesure hors plage.
+
+### 7.6 Capteur muet
+
+- Dernière mesure acceptée comme référence.
+- Seuil : 40 minutes sans mesure acceptée.
+- Un incident de silence par capteur, résolu à la prochaine mesure valide.
+- Le silence est un type d'incident distinct de la température.
+- Les notifications suivent le même calendrier d'escalade.
+
+---
+
+## 8. Modèle de données
+
+Le modèle conceptuel proposé étend les quatre familles de données du cahier des charges initial : mesures, utilisateurs, incidents et événements.
+
+| Entité | Rôle | Champs principaux |
+|---|---|---|
+| **User** | Compte utilisateur et rôle | `id`, `email`, `full_name`, `role`, `is_active`, `telegram_chat_id`, `created_at` |
+| **Refrigerator** | Enceinte frigorifique | `id`, `name`, `location`, `is_active`, `created_at` |
+| **Sensor** | Capteur rattaché à un réfrigérateur | `id`, `refrigerator_id`, `name`, `is_active`, `last_seen_at`, `created_at` |
+| **SensorCredential** | Credential révocable du capteur | `id`, `sensor_id`, `secret_hash`, `revoked_at`, `last_used_at` |
+| **ThresholdPolicy** | Intervalle de température daté | `id`, `refrigerator_id` (nullable = global), `min_temperature`, `max_temperature`, `effective_from`, `effective_to`, `created_by_id` |
+| **Measurement** | Mesure de température/humidité | `id`, `sensor_id`, `threshold_policy_id`, `external_id`, `temperature`, `humidity`, `measured_at`, `received_at` |
+| **Incident** | Incident de température ou de silence | `id`, `refrigerator_id`, `sensor_id`, `kind`, `status`, `started_at`, `resolved_at`, `trigger_measurement_id`, `resolution_measurement_id`, `threshold_policy_id` |
+| **IncidentNotification** | Notification individuelle | `id`, `incident_id`, `recipient_id`, `escalation_level`, `trigger_type`, `measurement_id`, `channel`, `destination`, `scheduled_for`, `acknowledgement_deadline`, `delivery_status`, `acknowledgement_status`, `sent_at`, `missed_at`, `attempt_count` |
+| **IncidentAcknowledgement** | Accusé de réception | `id`, `notification_id`, `user_id`, `acknowledged_at` |
+| **IncidentComment** | Commentaire d'opérateur | `id`, `notification_id`, `author_id`, `body`, `created_at` |
+| **AuditEvent** | Événement d'audit append-only | `id`, `actor_user_id` (nullable), `action`, `object_type`, `object_id`, `occurred_at`, `metadata` |
+| **PushDevice** | Jeton de notification mobile (V2) | `id`, `user_id`, `platform`, `token`, `revoked_at` |
+
+Contraintes structurantes :
+
+- Un seul incident ouvert par réfrigérateur et par type d'incident de température.
+- Un seul incident de silence ouvert par capteur.
+- Un seul intervalle ouvert par périmètre (global ou réfrigérateur).
+- Un accusé par notification et par utilisateur.
+- Un commentaire est rattaché à une notification accusée.
+- Les entités référencées par des mesures, incidents ou audits ne sont pas supprimées : elles sont désactivées.
+- Les identifiants publics sont des UUID.
+- Les secrets de capteur sont stockés sous forme hachée.
+
+---
+
+## 9. Architecture technique
+
+### 9.1 Stack proposée
+
+| Couche | Choix |
+|---|---|
+| Backend | Django 6.x, Django REST Framework |
+| Base de développement | SQLite |
+| Base de production | PostgreSQL |
+| Capteur | ESP8266 / NodeMCU + DHT11 |
+| Frontend web | React + TypeScript + Vite + shadcn/ui |
+| Graphiques | Bibliothèque de charts compatible React |
+| Notifications V1 | Telegram Bot API |
+| Notifications V2 | Application mobile et notifications push |
+| Ordonnanceur | Commande de gestion Django exécutée chaque minute (cron ou équivalent) |
+| Déploiement cible | PythonAnywhere ou équivalent |
+| Sécurité transport | HTTPS/TLS hors développement local |
+
+### 9.2 Composants applicatifs
+
+```text
+Capteur ESP8266/DHT11
+        |
+        | HTTPS + credential capteur
+        v
+API Django REST /api/v1/
+        |
+        +--> Service d'ingestion idempotent
+        +--> Service de seuils et d'incidents
+        +--> Service de notifications et d'escalade
+        +--> Service d'audit
+        |
+        v
+PostgreSQL (production) / SQLite (développement)
+        |
+        +--> Ordonnanceur de notifications
+        +--> Telegram / push mobile
+        +--> Frontend web React
+```
+
+Principes :
+
+- Le backend est la source de vérité : ni le capteur ni le frontend ne décident de l'état d'un incident, du niveau d'escalade ou de l'envoi d'une notification.
+- Les transitions d'incident et l'ingestion sont atomiques dans une transaction.
+- Les notifications sont persistées avant envoi ; l'ordonnanceur est idempotent.
+- Le frontend ne fait qu'afficher et déclencher des actions autorisées par l'API.
+- Les permissions sont appliquées côté serveur ; masquer un bouton dans l'interface ne constitue pas une autorisation.
+
+### 9.3 Déploiement et exploitation
+
+- Développement local avec SQLite et serveur Django de développement.
+- Production avec PostgreSQL, HTTPS, secrets injectés par variables d'environnement.
+- Sauvegardes et procédure de restauration documentées.
+- Rotation et révocation des credentials capteurs.
+- Journalisation structurée et supervision des erreurs d'envoi.
+- Vérification des accès concurrents sur PostgreSQL avant mise en production.
+
+---
+
+## 10. Interfaces et API
+
+### 10.1 Authentification et comptes
+
+| Méthode | Endpoint | Usage | Version |
+|---|---|---|---|
+| POST | `/auth/token/` | Connexion et obtention de jetons pour mobile | V2 |
+| POST | `/auth/token/refresh/` | Rafraîchissement de jeton | V2 |
+| GET | `/api/v1/users/me/` | Identité et rôle de l'utilisateur courant | V1 |
+| GET | `/api/v1/users/` | Liste des comptes (admin) | V1/V2 |
+| POST | `/api/v1/users/` | Création d'un compte (admin) | V1/V2 |
+| PATCH | `/api/v1/users/{id}/` | Modification d'un compte (admin) | V1/V2 |
+| POST | `/api/v1/users/{id}/deactivate/` | Désactivation d'un compte (admin) | V1/V2 |
+
+### 10.2 Réfrigérateurs, capteurs et seuils
+
+| Méthode | Endpoint | Usage | Accès |
+|---|---|---|---|
+| GET | `/api/v1/refrigerators/` | Liste des réfrigérateurs | Opérateurs et admin |
+| POST | `/api/v1/refrigerators/` | Création | Admin ou N3 |
+| GET | `/api/v1/refrigerators/{id}/` | Détail, seuil effectif, dernière mesure | Opérateurs et admin |
+| PATCH | `/api/v1/refrigerators/{id}/` | Modification | Admin ou N3 |
+| GET/POST | `/api/v1/refrigerators/{id}/sensors/` | Liste / création de capteurs | Admin ou N3 |
+| POST | `/api/v1/sensors/{id}/credentials/rotate/` | Rotation du credential | Admin |
+| GET | `/api/v1/thresholds/` | Liste des intervalles | Opérateurs et admin |
+| POST | `/api/v1/thresholds/` | Création d'un intervalle | Admin ou N3 |
+
+### 10.3 Ingestion capteur
+
+| Méthode | Endpoint | Usage |
+|---|---|---|
+| POST | `/api/v1/ingest/measurements/` | Envoi d'une mesure authentifiée par credential capteur |
+| POST | `/api/post` | Adaptateur de compatibilité pour l'ancien payload `temp`/`hum` |
+
+L'ingestion exige un credential capteur et une clé d'idempotence. Le capteur ne fournit pas lui-même son `sensor_id` : l'identité est déduite du credential côté serveur.
+
+### 10.4 Monitoring, incidents et notifications
+
+| Méthode | Endpoint | Usage | Accès |
+|---|---|---|---|
+| GET | `/api/v1/measurements/` | Historique filtré et paginé | Opérateurs et admin |
+| GET | `/api/v1/measurements/latest/` | Dernière mesure par capteur/réfrigérateur | Opérateurs et admin |
+| GET | `/api/v1/refrigerators/{id}/measurements/` | Série de mesures pour un graphique | Opérateurs et admin |
+| GET | `/api/v1/dashboard/summary/` | Synthèse du dashboard | Opérateurs et admin |
+| GET | `/api/v1/incidents/` | Liste des incidents (ouverts par défaut) | Opérateurs et admin |
+| GET | `/api/v1/incidents/{id}/` | Détail d'un incident | Opérateurs et admin |
+| GET | `/api/v1/incidents/{id}/timeline/` | Chronologie complète | Opérateurs et admin |
+| POST | `/api/v1/notifications/{id}/acknowledgements/` | Accusé de réception | Destinataire |
+| POST | `/api/v1/notifications/{id}/comments/` | Commentaire après accusé | Destinataire |
+
+### 10.5 Exports, audit et santé
+
+| Méthode | Endpoint | Usage | Accès |
+|---|---|---|---|
+| GET | `/api/v1/exports/measurements.csv` | Export des mesures | N3 et admin |
+| GET | `/api/v1/exports/incidents.csv` | Export des incidents | N3 et admin |
+| GET | `/api/v1/audit-events/` | Journal d'audit | Admin |
+| GET | `/api/v1/health/live/` | Vivacité du processus | Infrastructure |
+| GET | `/api/v1/health/ready/` | Disponibilité de la base et des dépendances | Infrastructure |
+
+---
+
+## 11. Exigences non fonctionnelles
+
+| Catégorie | Exigence |
+|---|---|
+| **Sécurité** | Authentification de chaque utilisateur ; contrôle d'accès côté serveur selon le rôle ; communications capteur–serveur chiffrées hors développement local ; credentials capteurs hachés, révocables et rotatifs ; protection CSRF pour les sessions web ; limitation de débit sur les endpoints sensibles ; aucun secret dans le dépôt. |
+| **Traçabilité** | Journal d'audit append-only pour les actions significatives ; incidents, notifications, accusés et commentaires non modifiables par les opérateurs ; acteur, date et objet enregistrés. |
+| **Fiabilité** | Toute mesure reçue par le serveur est persistée ; les rejeux sont idempotents ; les transitions d'incident sont atomiques ; un seul incident ouvert par périmètre ; l'ordonnanceur respecte le calendrier d'escalade et persiste les résultats d'envoi. |
+| **Performance** | Rythme nominal : une mesure toutes les 20 minutes par capteur ; temps de réponse API cible inférieur à 500 ms en environnement local ; pagination et plage de dates bornée pour l'historique ; indexation adaptée. |
+| **Ergonomie** | Interface en français, lisible et responsive sur ordinateur et mobile ; états `OK` / `ALERTE` explicites ; messages d'erreur compréhensibles ; actions critiques confirmées. |
+| **Maintenabilité** | Séparation des responsabilités par domaine ; code lisible ; migrations versionnées ; tests automatisés ; documentation technique à jour. |
+| **Portabilité** | Configuration par variables d'environnement ; SQLite en local et PostgreSQL en production ; pas de dépendance à un poste de développeur particulier. |
+| **Exploitabilité** | Exports CSV compatibles tableur ; sauvegardes et restauration documentées ; logs exploitables ; endpoints de santé ; procédure de rotation des credentials. |
+| **Compatibilité** | Les anciennes routes `/api/get` et `/api/post` restent disponibles pendant la migration, puis sont dépréciées proprement. |
+| **Disponibilité** | Pas d'exigence de haute disponibilité pour la V1 ; le système doit toutefois résister aux redémarrages de l'ordonnanceur et aux erreurs temporaires du fournisseur de notifications. |
+
+---
+
+## 12. Livrables et planning
+
+| Livrable | Contenu | Échéance |
+|---|---|---|
+| **Cahier des charges** | Le présent document | 8 décembre 2026 |
+| **Conception** | Architecture, modèle de données, maquettes du dashboard, contrat d'API | À définir avec l'encadrant |
+| **Prototype** | Backend Django/DRF, capteur ou simulateur, dashboard web, notifications Telegram | À définir avec l'encadrant |
+| **Documentation** | Guide d'utilisation, documentation technique, procédure d'installation et d'exploitation | À définir avec l'encadrant |
+| **Démonstration** | Scénario complet : mesure, incident, escalade, accusé, résolution, archive, export | À définir avec l'encadrant |
+| **Recette** | Rapport de tests et procès-verbal de conformité | À définir avec l'encadrant |
+
+### Planning proposé par lots
+
+| Lot | Contenu | Statut proposé |
+|---|---|---|
+| **Lot 1 — Socle métier** | Modèle de données, ingestion authentifiée et idempotente, seuils, incidents de température, notifications Telegram, accusés et commentaires, chronologie. | Réalisé dans le prototype actuel |
+| **Lot 2 — Complétude backend** | API de lecture des réfrigérateurs et mesures, dashboard summary, exports CSV, audit générique, incidents de capteur muet, capacités de gestion N3, contrat OpenAPI. | En cours / à planifier |
+| **Lot 3 — Frontend web** | Interface React, dashboard, historique avec plage de dates, incidents, accusés et commentaires, gestion des rôles à l'affichage. | À planifier après le lot 2 |
+| **Lot 4 — Intégration et démonstration** | Intégration capteur réel, tests de bout en bout, déploiement, documentation, scénario de démonstration. | À planifier |
+| **Lot 5 — Évolutions** | Notification mobile native, analytique avancée, optimisation et industrialisation. | V2 |
+
+---
+
+## 13. Critères de recette
+
+| Exigence | Test | Résultat attendu |
+|---|---|---|
+| **F1** | Envoyer une mesure valide avec un credential capteur | La mesure est acceptée, associée au bon capteur/réfrigérateur et visible dans l'historique. |
+| **F1** | Rejouer la même mesure avec la même clé | Aucun doublon ; la mesure existante est renvoyée. |
+| **F1** | Envoyer une mesure sans credential ou avec un credential révoqué | La requête est rejetée (401/403). |
+| **F2** | Modifier l'intervalle global ou d'un réfrigérateur | La prochaine mesure utilise le nouvel intervalle ; les incidents passés ne sont pas réécrits. |
+| **F2** | Connecté en N3, créer un intervalle ou modifier un réfrigérateur/capteur | L'opération est autorisée et tracée dans l'audit. |
+| **F3** | Envoyer une mesure hors intervalle | Un incident est créé automatiquement et apparaît dans le journal. |
+| **F3** | Envoyer une mesure dans l'intervalle après un incident | L'incident est résolu avec date de fin et mesure de résolution. |
+| **F3** | Envoyer une mesure obsolète ou rejouée | L'état de l'incident n'est pas modifié. |
+| **F4** | Laisser un incident ouvert jusqu'à t = 1 h 20 | N1 a reçu 5 notifications, N2 en a reçu 2, N3 aucune. |
+| **F4** | Laisser un incident ouvert jusqu'à t = 2 h | N3 reçoit sa première notification à t = 2 h. |
+| **F4** | Accuser réception d'un incident encore ouvert | L'opérateur reste notifié toutes les 20 minutes ; l'escalade a lieu à 1 h et 2 h. |
+| **F5** | Accuser réception avec un commentaire | L'accusé, le commentaire, l'auteur et l'heure sont enregistrés dans le journal. |
+| **F5** | Tenter de commenter sans accusé | La requête est refusée. |
+| **F5** | Connecté en administrateur, tenter d'accuser réception ou de commenter | La requête est refusée (403) ; l'accès administrateur aux incidents reste en lecture seule. |
+| **F6** | Consulter l'historique d'un incident | Les notifications, accusés, commentaires et la résolution sont visibles. |
+| **F7** | Choisir une plage de dates sur le dashboard | La courbe affiche uniquement les mesures de la plage. |
+| **F8** | Exporter les données en CSV | Le fichier contient les mêmes données que celles affichées. |
+| **F9** | Se connecter avec un compte sans droit d'administration | La gestion des comptes et des rôles reste inaccessible. |
+| **F9** | Connecté en N3, tenter de gérer les comptes | La requête est refusée (403). |
+| **F9** | Tenter d'accéder à l'historique ou à l'export avec N1/N2 | L'accès est refusé (403). |
+| **F10** | Modifier un seuil ou un compte | Un événement d'audit horodaté et attribué est créé. |
+| **F10** | Tenter de modifier ou supprimer un événement d'audit | L'opération est refusée. |
+| **F10** | Connecté en N1, N2 ou N3, ouvrir le journal d'audit | L'accès est refusé ; seul l'administrateur consulte l'audit. |
+| **F11** | Interrompre l'envoi des mesures d'un capteur pendant 40 minutes | Un incident de capteur muet est créé (règle à valider). |
+| **F11** | Reprendre l'envoi après un incident de silence | L'incident de silence est résolu à la prochaine mesure valide. |
+| **Sécurité** | Accéder à une API opérateur sans authentification | La requête est rejetée. |
+| **Fiabilité** | Simuler deux ingestions concurrentes pour le même réfrigérateur | Un seul incident ouvert est créé. |
+
+---
+
+## 14. Risques et points de vigilance
+
+| Risque | Impact | Mesure de mitigation |
+|---|---|---|
+| Canal de notification mobile non disponible en V1 | Écart avec la recommandation initiale | Telegram en V1, application mobile en V2 après validation de faisabilité. |
+| Absence d'audit générique | Traçabilité incomplète | Implémenter les événements append-only avant la recette finale. |
+| Accès concurrents sur SQLite | Risque de doublons ou d'incohérences | Utiliser PostgreSQL en production et tester les verrous et contraintes. |
+| Capteur muet non détecté | Perte de surveillance silencieuse | Implémenter F11 et tester le seuil de 40 minutes. |
+| Mesure perdue côté capteur avant réception | Trou dans l'historique | Réessais avec la même clé ; documenter la limite de persistance après redémarrage du capteur. |
+| Volume de données croissant | Lenteur des requêtes | Pagination, indexation, plage de dates bornée, export streamé. |
+| Secrets dans l'historique Git | Fuite de credentials | Révoquer et renouveler les secrets ; nettoyer l'historique avant publication. |
+| Mauvaise configuration des seuils | Faux incidents ou incidents manqués | Validation `min < max`, périodes non chevauchantes, tests de précédence. |
+| Dépendance à Telegram | Indisponibilité du fournisseur | Retry borné, journalisation, solution de secours à définir. |
+| Rôles mal appliqués côté frontend | Contournement des droits | Autorisation serveur obligatoire ; le frontend n'est qu'une aide à la navigation. |
+
+---
+
+## 15. Points à valider avec l'encadrant
+
+1. **Capteur muet :** confirmer la création d'un incident après 40 minutes sans mesure reçue, avec résolution à la prochaine mesure valide.
+2. **Canal de notification :** valider Telegram comme canal V1 et l'application mobile avec notifications push comme évolution V2.
+3. **Capacités du niveau 3 :** confirmer que le N3 gère par défaut les seuils et les équipements (réfrigérateurs, capteurs), sans accès à la gestion des comptes. L'administrateur conserve ces capacités pour l'assistance technique, mais reste en lecture seule sur les incidents.
+4. **Gestion des comptes :** valider l'utilisation de l'administration Django en V1 et une interface dédiée en V2.
+5. **Authentification mobile :** choisir entre session Django, Basic Auth ou jetons courts pour les clients mobiles.
+6. **Volume cible :** préciser le nombre de réfrigérateurs, de capteurs, d'utilisateurs et de mesures attendus pour dimensionner la production.
+7. **Conservation des données :** confirmer la conservation indéfinie sans purge automatique.
+8. **Anciennes données :** confirmer l'absence d'import des mesures `Dht11` historiques.
+9. **Temps réel :** confirmer que le polling périodique suffit pour la V1, sans WebSocket.
+10. **Accès au journal d'audit :** confirmer que seul l'administrateur consulte l'audit, ou ouvrir un accès en lecture seule au N3 pour la gouvernance.
+
+---
+
+## 16. État d'avancement du prototype au 8 décembre 2026
+
+Cette section est indicative : elle permet de situer le prototype actuel par rapport au présent cahier des charges. Elle ne réduit pas le périmètre cible.
+
+| Domaine | État | Commentaire |
+|---|---|---|
+| Modèle utilisateur et rôles | Implémenté | Utilisateur email, rôles `ADMIN`, `OPERATOR_1`, `OPERATOR_2`, `OPERATOR_3`. |
+| Réfrigérateurs, capteurs et credentials | Implémenté | Modèles, credential haché et révocable, provisioning. |
+| Seuils globaux et par réfrigérateur | Implémenté | Politiques datées, immuables, sans chevauchement. |
+| Ingestion authentifiée et idempotente | Implémenté | `/api/v1/ingest/measurements/` et adaptateur `/api/post`. |
+| Détection et résolution d'incident de température | Implémenté | Transactions atomiques, contrainte d'unicité, gestion des mesures obsolètes. |
+| Notifications et escalade Telegram | Implémenté | N1 à t=0, N2 à 1 h, N3 à 2 h, rappels toutes les 20 min. |
+| Accusé de réception et commentaires | Implémenté | Par notification, avec auteur, date et chronologie. |
+| Journal d'incident et chronologie | Implémenté | API liste, détail et timeline. |
+| Simulation d'incident de test | Implémenté | Via l'administration Django, avec données de test isolées. |
+| API de lecture des réfrigérateurs et mesures | Planifié | Nécessaire au dashboard et à l'historique. |
+| Dashboard web React et historique | Planifié | Le dashboard actuel est une page de développement statique ; le frontend est différé. |
+| Exports CSV | Planifié | Mesures et incidents, réservés N3/admin. |
+| Audit générique append-only | Planifié | Les accusés et commentaires sont déjà des enregistrements historiques, mais l'audit global reste à ajouter. |
+| Incident de capteur muet | Planifié | Règle confirmée dans la conception, implémentation à venir. |
+| Capacités de gestion N3 | Planifié | Gestion des équipements et édition des seuils attribuées au N3. |
+| Contrat OpenAPI et endpoint utilisateur courant | Planifié | Nécessaire à l'intégration frontend. |
+| Notification mobile native | V2 | Hors périmètre backend actuel. |
+| Vérification PostgreSQL et déploiement | Planifié | Les tests actuels tournent sur SQLite ; les accès concurrents doivent être vérifiés sur PostgreSQL. |
+
+**Vérifications effectuées :**
+
+- `python manage.py check` : aucune erreur.
+- Suite de tests Django : 45 tests réussis.
+- Branche de travail : `feat/cold-chain-backend-v1`.
+
+---
+
+## 17. Annexes
+
+### A. Correspondance entre le TP et le présent cahier des charges
+
+| Élément du TP | Statut dans le présent CDC | Commentaire |
+|---|---|---|
+| Plage normale 2–8 °C | Repris | La plage reste la valeur par défaut, mais devient configurable. |
+| Détection d'un incident hors plage | Repris | Détection automatique conservée et renforcée par des transactions atomiques. |
+| Compteur d'alertes | Conservé comme indicateur | Le compteur reste un indicateur calculé ; l'escalade cible est fondée sur le temps, pas sur le nombre de mesures. |
+| Opérateur 1 si compteur > 0 | Repris dans l'esprit | Coïncide avec N1 dès t = 0 lorsque les mesures arrivent toutes les 20 min. |
+| Opérateur 2 si compteur > 3 | Repris dans l'esprit | Coïncide avec N2 à t = 1 h à cadence stricte de 20 min, mais reste une règle fondée sur le nombre de mesures. |
+| Opérateur 3 si compteur > 6 | Repris dans l'esprit | Coïncide avec N3 à t = 2 h à cadence stricte de 20 min, mais reste une règle fondée sur le nombre de mesures. |
+| Accusé de réception et commentaire | Repris et étendu | Le CDC cible les rattache à une notification, avec auteur et horodatage. |
+| Persistance des incidents | Repris et étendu | Ajout des notifications, accusés, commentaires, résolution et audit. |
+| Archive et page détail | Repris et étendu | Devient le journal des incidents avec chronologie complète. |
+| Incident unique global | Remplacé | Le CDC cible gère un incident par réfrigérateur et par type. |
+| Absence d'authentification | Remplacé | Authentification humaine et credentials capteurs requis. |
+| Absence de notifications | Remplacé | Escalade N1/N2/N3 avec rappels. |
+| Absence d'export CSV | Remplacé | Export inclus pour N3/admin. |
+| Absence d'audit | Remplacé | Journal d'audit append-only. |
+| Absence de détection de capteur muet | Remplacé | Incident de silence après 40 minutes, à valider. |
+| Dashboard avec graphiques | Conservé et étendu | Ajout du filtre de dates, du multi-réfrigérateur et de la consultation mobile. |
+
+**Conclusion :** le TP est un sous-ensemble pédagogique cohérent avec le cœur métier. Le présent cahier des charges conserve ce cœur et remplace explicitement les règles simplifiées du TP par les règles cibles du cahier des charges initial.
+
+### B. Glossaire
+
+- **Incident :** événement ouvert lorsqu'une mesure sort de l'intervalle autorisé ou lorsqu'un capteur ne donne plus signe de vie.
+- **Escalade :** notification progressive des niveaux 1, 2 et 3 selon le temps écoulé depuis l'ouverture de l'incident.
+- **Accusé de réception (ACK) :** confirmation par un opérateur qu'il a pris connaissance d'une notification.
+- **Capteur muet :** capteur dont aucune mesure n'a été reçue pendant 40 minutes.
+- **Seuil / intervalle :** bornes minimale et maximale de température autorisées.
+- **Mesure déclenchante :** mesure à l'origine de l'ouverture d'un incident.
+- **Mesure de résolution :** mesure revenue dans la plage et qui clôture l'incident.
+- **Idempotence :** propriété qui garantit qu'un rejeu de la même requête ne crée pas de doublon.
+- **Audit append-only :** journal auquel on ajoute des événements sans pouvoir les modifier ni les supprimer.
+
+### C. Validation du document
+
+| Rôle | Nom | Date | Avis / signature |
+|---|---|---|---|
+| Porteur du besoin / encadrant | À renseigner |  |  |
+| Équipe projet | Cold Chain | 8 décembre 2026 | Proposition |
+| Vérificateur / recette | À renseigner |  |  |
+
+---
+
+*Document rédigé pour le projet Cold Chain Monitoring. Les éléments marqués « à valider » doivent être confirmés avec l'encadrant avant la recette finale.*
