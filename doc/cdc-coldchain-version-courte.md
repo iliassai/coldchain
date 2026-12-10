@@ -2,14 +2,14 @@
 
 **Version courte — proposition à valider**
 
-**Version :** 1.0 · **Date :** 8 décembre 2026 · **Équipe :** Cold Chain
+**Version :** 1.2 · **Date :** 10 décembre 2026 · **Équipe :** Cold Chain
 **Document détaillé :** `doc/cahier-des-charges-coldchain-v1.md`
 
 ---
 
 ## 1. En bref
 
-Cold Chain Monitoring est une application web de supervision d'enceintes frigorifiques. Un capteur ESP8266/DHT11 relève la température et l'humidité toutes les 20 minutes. Le serveur détecte les sorties de plage, ouvre un incident et alerte progressivement les opérateurs.
+Cold Chain Monitoring est une application web de supervision d'enceintes frigorifiques. Un capteur ESP8266/DHT11 relève la température et l'humidité toutes les 20 minutes et les publie par MQTT vers un broker privé. Le serveur détecte les sorties de plage, ouvre un incident et alerte progressivement les opérateurs.
 
 L'objectif est simple : **ne jamais laisser une dérive de température passer inaperçue**, et garder une trace complète de ce qui s'est passé.
 
@@ -18,6 +18,7 @@ L'objectif est simple : **ne jamais laisser une dérive de température passer i
 ## 2. Notre proposition
 
 - Acquérir automatiquement température et humidité toutes les 20 minutes, par capteur.
+- Recevoir les mesures par MQTT, transport V1 du capteur : broker privé et authentifié, identité portée par l'UUID du capteur dans le topic et validée côté serveur. HTTP(S) reste disponible pour le simulateur et la compatibilité.
 - Définir une plage autorisée globale ou propre à chaque réfrigérateur (2–8 °C par défaut).
 - Ouvrir un incident dès qu'une mesure sort de la plage, et le clôturer au retour dans la plage.
 - Alerter N1, puis N2 et N3 selon une escalade temporelle, avec rappels toutes les 20 minutes.
@@ -92,7 +93,8 @@ L'accusé de réception n'arrête ni les rappels ni l'escalade. Si l'ordonnanceu
 
 ### Fiabilité
 
-- Chaque mesure est authentifiée par un credential capteur révocable.
+- Chaque mesure est rattachée à un capteur identifié et actif. En HTTP, un credential capteur révocable authentifie l'appareil ; en MQTT, le compte du broker authentifie le transport et l'UUID du topic identifie le capteur.
+- MQTT est le transport V1 du capteur ; l'identité vient de l'UUID du topic, validée côté serveur. HTTP(S) reste le transport de compatibilité. Les deux appliquent les mêmes contrôles et le même service d'ingestion.
 - Chaque mesure porte une clé d'idempotence : un rejeu ne crée pas de doublon.
 - Les dates de mesure et de réception sont conservées.
 - Une mesure ancienne reste dans l'historique mais ne pilote pas l'état courant.
@@ -120,7 +122,7 @@ L'accusé de réception n'arrête ni les rappels ni l'escalade. Si l'ordonnanceu
 
 ## 6. Exigences non fonctionnelles
 
-- **Sécurité** — authentification, contrôle d'accès côté serveur, credentials capteurs hachés et révocables, HTTPS hors développement local.
+- **Sécurité** — authentification, contrôle d'accès côté serveur, credentials capteurs HTTP hachés et révocables, HTTPS hors développement local. MQTT : broker privé et authentifié, `allow_anonymous false` par défaut, TLS hors réseau maîtrisé, identité du capteur validée depuis le topic ; compte partagé accepté en V1, credentials par capteur et ACL en V2.
 - **Traçabilité** — audit append-only, incidents et accusés non modifiables par les opérateurs.
 - **Fiabilité** — aucune mesure reçue perdue, rejeux idempotents, transitions atomiques, un seul incident ouvert par périmètre.
 - **Performance** — rythme nominal d'une mesure toutes les 20 minutes ; API sous 500 ms en local ; pagination et plages bornées.
@@ -150,6 +152,7 @@ L'accusé de réception n'arrête ni les rappels ni l'escalade. Si l'ordonnanceu
 - Journal d'audit générique.
 - Incident de capteur muet.
 - Droits de gestion du N3.
+- Adaptateur MQTT V1 (transport requis, non implémenté).
 - Vérification PostgreSQL, déploiement et documentation finale.
 
 ---
@@ -164,6 +167,7 @@ L'accusé de réception n'arrête ni les rappels ni l'escalade. Si l'ordonnanceu
 6. **Gestion des comptes** — administration Django en V1, interface dédiée ensuite.
 7. **Volumes et conservation** — nombre de réfrigérateurs, capteurs, utilisateurs ; conservation indéfinie sans purge.
 8. **Temps réel** — polling périodique suffisant pour la V1, sans WebSocket.
+9. **Profil de sécurité MQTT** — broker privé et authentifié avec un compte capteur partagé en V1, puis credentials par capteur et ACL par topic en V2 : ce compromis convient-il ?
 
 ---
 
@@ -182,7 +186,7 @@ L'accusé de réception n'arrête ni les rappels ni l'escalade. Si l'ordonnanceu
 | Rôle | Nom | Date | Avis |
 |---|---|---|---|
 | Encadrant | À renseigner | | |
-| Équipe projet | Cold Chain | 8 décembre 2026 | Proposition |
+| Équipe projet | Cold Chain | 10 décembre 2026 | Proposition |
 | Recette | À renseigner | | |
 
 ---

@@ -3,12 +3,14 @@
 **Status:** Proposal for discussion
 **Scope:** Django backend for Cold Chain Monitoring
 **Source:** `temp/Cahier des charges - Cold Chain Monitoring.pdf`
+**Security policy:** [security-policy.md](security-policy.md)
 
 This is a target design, not a claim about the current implementation. The repository currently contains a small Django/DRF prototype; this proposal evolves it into a backend that can identify multiple refrigerators and sensors, enforce user and device permissions, create incidents, and schedule notifications reliably.
 
 ## 1. Backend responsibilities
 
 - Receive and validate temperature/humidity measurements from sensors.
+- Accept measurements over MQTT (the required V1 sensor transport) and over HTTP(S) for the simulator, tests, and compatibility; both feed the same ingestion service.
 - Persist every accepted measurement and associate it with a refrigerator and sensor.
 - Resolve the effective allowed temperature range (global default with optional refrigerator override) and create or resolve incidents.
 - Provide authenticated APIs for the web frontend and the minimal native mobile app.
@@ -245,13 +247,15 @@ Creating a user must trigger a password setup/invitation flow. Never return or e
 | POST | `/thresholds/` | Create global or refrigerator-specific policy; **admin or level 3**. |
 | GET | `/thresholds/{id}/` | View policy and author/effective period. |
 
-### Device ingestion (sensor credential, not user JWT)
+### Device ingestion (sensor identity, not user JWT)
 
 | Method | Endpoint | Purpose / access |
 | --- | --- | --- |
 | POST | `/ingest/measurements/` | Submit one measurement; authenticated sensor credential, sensor identity derived server-side. Accept `external_id`, `temperature`, `humidity`, and `measured_at`; return `201` for new, `200`/deduplicated result for a recognized retry. |
 
 Do not trust a client-supplied refrigerator ID to authorize a write. Bind the device credential to one sensor/refrigerator. Require TLS, rate-limit by device, validate numeric bounds, and support key rotation and revocation. Consider request signing with timestamp/nonce if the device can support it.
+
+MQTT is the V1 transport for the connected sensor; HTTP(S) remains the compatibility/simulator path. In MQTT mode the sensor publishes to `coldchain/v1/sensors/{sensor_uuid}/measurements`, and the topic UUID is the sensor identity, validated server-side against the `Sensor` table. The HTTP device credential is not sent in the MQTT payload; the broker account is the transport authentication.
 
 During migration, `/api/post` accepts the historical `temp`/`hum` body as an adapter to this same service. It still requires `Authorization: Sensor <credential-id>.<secret>` and an `Idempotency-Key` header; retries must reuse the key. It stores into the new `Measurement` table. The old `/api/get` continues to read historical `Dht11` rows until a separate read API replaces it.
 
@@ -290,7 +294,22 @@ Test incidents are hidden by default from operator APIs. An explicit `include_te
 | GET | `/health/live/` | Process liveness for orchestration; no sensitive data. |
 | GET | `/health/ready/` | Readiness including database/queue connectivity; restrict detailed output. |
 
-Legacy `/api/get` and `/api/post` can remain during device migration, but should call the same validation and domain services. Deprecate them once firmware uses `/api/v1/ingest/measurements/`.
+Legacy `/api/get` and `/api/post` can remain during device migration, but should call the same validation and domain services. Deprecate them once the firmware uses MQTT and the compatibility read API replaces `/api/get`.
+
+### MQTT ingestion adapter (V1 sensor transport)
+
+MQTT is the required V1 sensor-to-backend transport. The separately supplied MQTT TP (`temp/IOT_MQTT`, `temp/esp8266_dht_led.ino`) is pedagogical reference material; only its transport shape is reused, not its shortcuts.
+
+The sensor may stay simple: it does not need a per-device certificate or a secret in the payload. The adapter is a thin process in front of the existing ingestion service:
+
+- **Broker:** Mosquitto (or equivalent) bound to loopback or a private interface, never exposed publicly. Authentication is required (`allow_anonymous false` by default). TLS is required whenever the link crosses a network the team does not control. A single shared device account is acceptable for V1; per-device credentials and per-topic ACLs are the V2 hardening step.
+- **Topic:** publish `coldchain/v1/sensors/{sensor_uuid}/measurements`; adapter subscribes `coldchain/v1/sensors/+/measurements`. The UUID is the sensor identity and is validated against an existing, active `Sensor`. It is an identifier, not a password.
+- **Payload:** `schema_version`, `idempotency_key`, `measured_at` (ISO 8601 UTC), `temperature`, `humidity`. Do not send the HTTP sensor credential in the payload.
+- **Delivery:** QoS 1, `retain=false`; acknowledge only after the ingestion transaction commits. Duplicates are absorbed by the same idempotency rule as HTTP; reuse with different content is a conflict.
+- **Adapter process:** a dedicated long-running management command (`manage.py mqtt_ingest`) with reconnect/backoff. It parses and validates topic/payload and calls `record_measurement`; it never writes `Measurement`, `Incident`, or legacy `Dht11` rows directly, and never auto-creates a sensor.
+- **Scope:** MQTT is ingest-only. Dashboard, history, CSV, acknowledgements, comments, notifications, and audit remain HTTP API concerns. Remote actuator/LED commands are outside the Cold Chain scope.
+- **Deployment:** PythonAnywhere does not host a general long-running broker/subscriber process. With MQTT required, the broker and adapter need a suitable host (VPS/container) and the deployment target must be revised; the Django web app can still run on PythonAnywhere.
+- **Residual risk:** with a shared device account, one device can publish as another sensor. Accepted for the V1 pedagogical profile on a private broker, documented in [security policy](security-policy.md); per-device credentials/ACLs remove it in V2.
 
 ## 8. Role and permission matrix
 
@@ -314,15 +333,21 @@ Level 3 users can have two independent, administrator-controlled permissions: ma
 Proposed production shape:
 
 ```text
-ESP8266/sensor --HTTPS--> Django REST API --transaction--> PostgreSQL
-                                  |                            |
-                                  +--> durable task queue <----+
-                                         |
-                                  worker + scheduler
-                                   /             \
-                              Telegram         Push provider
+ESP8266/sensor --MQTT (V1)--> Mosquitto --> MQTT adapter --+
+                              (private/auth)  (shared)      |
+                                                            v
+ESP8266/sensor --HTTPS (compat/simulator)----------------> ingestion service
+                                                            |
+                                                            +--transaction--> PostgreSQL
+                                                            |
+                                                            +--> durable task queue
+                                                                      |
+                                                            worker + scheduler
+                                                             /              \
+                                                        Telegram         Push provider
 ```
 
+- **Transport:** MQTT is the required V1 sensor path; HTTP(S) remains the compatibility/simulator path. Both go through the same ingestion service and never bypass validation, identity, or idempotency. Topic UUIDs are validated server-side; the broker is private and authenticated. The TP's anonymous broker, 5-second cadence, direct `Dht11` write, and LED actuator are not part of this design.
 - **Database:** SQLite is fine for local learning/prototyping. Use PostgreSQL for concurrent ingestion, production, and reliable transactional scheduling.
 - **Background work:** use a durable worker and scheduler (for example Celery with Redis, or a database-backed alternative). A periodic job checks silent sensors and due notifications; task execution must be idempotent. Persist delivery intent in the database before attempting provider calls. Use a transactional outbox or `transaction.on_commit()` handoff so a committed incident cannot lose its initial notification if queue publication fails. Provider timeouts can leave delivery outcome ambiguous, so delivery is at-least-once unless the provider supports idempotency keys.
 - **Telegram:** current notification channel. Store a per-user chat ID and snapshot the destination with each delivery.
@@ -338,7 +363,8 @@ ESP8266/sensor --HTTPS--> Django REST API --transaction--> PostgreSQL
 3. **Complete the API contract:** current-user response, supported human authentication documentation, schema/examples, and seeded local smoke-test data.
 4. **Add the confirmed silent-sensor incident** with a 40-minute timeout, recovery on the next valid reading, and the existing escalation ladder.
 5. **Harden and verify operations:** PostgreSQL concurrency tests, worker/provider recovery checks, health endpoints, structured logging, backup/restore and credential-rotation notes.
-6. **Before deployment:** estimate production scale and select/configure the PythonAnywhere database and worker arrangement. Develop locally until the backend completion gate is met.
+6. **MQTT transport (V1):** add the authenticated broker/adapter that calls the existing ingestion service, with contract tests, topic-identity validation, ACL/TLS configuration, and a deployment target that supports a long-running subscriber.
+7. **Before deployment:** estimate production scale and select/configure the PythonAnywhere database and worker arrangement. Develop locally until the backend completion gate is met.
 
 The core identity, ingestion, temperature incident, operator workflow, and Telegram notification stages above are already implemented. Native push and legacy data import are out of current scope.
 
@@ -357,9 +383,13 @@ The core identity, ingestion, temperature incident, operator workflow, and Teleg
 - Administrators create accounts in Django admin; invitation and password-reset email flows are out of current backend scope.
 - Develop and verify locally first; deploy to PythonAnywhere only after backend completion is confirmed. Reassess production database and capacity against expected scale before deployment.
 - Telegram is the current notification channel. Native push is out of current backend scope.
+- MQTT is the required V1 sensor ingestion transport; HTTP(S) remains the compatibility/simulator path. Both use the same ingestion service. The topic UUID is the sensor identity, validated server-side; the broker is private and authenticated. Per-device credentials and ACLs are the V2 hardening step. The MQTT TP is pedagogical reference material, not the product design.
+- Remote actuator/LED control is outside Cold Chain scope.
 
 ### Still to confirm
 
 - What initial production scale (refrigerators, sensors, users, and measurement volume) should capacity planning target before PythonAnywhere deployment?
+- Can the V1 MQTT profile use a single shared device broker account on a private network, with per-device credentials/ACLs deferred to V2?
+- Which host will run the broker and the long-running adapter, given PythonAnywhere cannot?
 
 Role-change behavior and ambiguous Telegram timeouts are implementation policies to document in the backend plan; they do not change the confirmed user-facing scope above.

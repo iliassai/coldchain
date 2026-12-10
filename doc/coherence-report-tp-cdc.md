@@ -1,22 +1,24 @@
 # Coherence report — Cold Chain Monitoring
 
-**Date:** 8 December 2026  
-**Scope reviewed:** professor's CDC PDF, TP project in `temp/pythonProject`, current repository docs, current Django code, firmware, and test suite.  
-**Verdict:** The core business logic of the TP is compatible with our target vision, but the TP is a simplified pedagogical subset. Our current implementation correctly extends it and deliberately replaces several TP shortcuts with the rules of the professor's CDC. Full CDC coverage is **partial**: the backend core is strong and verified, while the read/dashboard/export/audit/silent-sensor/frontend layers are still missing or planned.
+**Date:** 10 December 2026  
+**Scope reviewed:** professor's CDC PDF, HTTP TP in `temp/pythonProject`, MQTT TP in `temp/IOT_MQTT`, MQTT ESP sketch `temp/esp8266_dht_led.ino`, current repository docs, current Django code, firmware, and test suite.  
+**Verdict:** The core business logic of both TPs is compatible with our target vision, but each TP is a simplified pedagogical subset. Our current implementation correctly extends the HTTP TP and deliberately replaces its shortcuts with the rules of the professor's CDC. The new MQTT TP is a **transport variation, not a business-rule change**: it is now the required V1 sensor transport, using the topic UUID as sensor identity, but it must still reuse the same authenticated, idempotent ingestion service. Full CDC coverage is **partial**: the backend core is strong and verified, while the read/dashboard/export/audit/silent-sensor/frontend layers are still missing or planned.
 
 ---
 
 ## 1. What was reviewed
 
 - Professor's PDF: `temp/Cahier des charges - Cold Chain Monitoring.pdf` (6 pages).
-- TP assignment text: `/tmp/opencode/enonce.txt`.
-- TP source: `temp/pythonProject/` (`DHT/models.py`, `DHT/api.py`, `DHT/views.py`, `DHT/urls.py`, templates, JS, docs).
+- HTTP TP assignment text: `/tmp/opencode/enonce.txt`.
+- HTTP TP source: `temp/pythonProject/` (`DHT/models.py`, `DHT/api.py`, `DHT/views.py`, `DHT/urls.py`, templates, JS, docs).
+- MQTT TP: `temp/TP IoT – Communication MQTT avec Django et ESP8266 (DHT11 + LED).pdf` (7 pages) and `temp/IOT_MQTT/` (Django project, `mqtt_subscriber` management command, Mosquitto settings, dashboard).
+- MQTT ESP sketch: `temp/esp8266_dht_led.ino` (publishes DHT11 readings, subscribes to an LED command topic).
 - Project docs: `README.md`, `doc/backend-architecture.md`, `doc/backend-implementation-plan.md`, `doc/progress.md`, `doc/frontend-*.md`, `doc/sensor-onboarding.md`.
 - Current code: `accounts/`, `monitoring/`, `DHT/`, `projet/`, firmware.
 - Verification run:
   - `python manage.py check` → no issues.
   - `python manage.py test` → **45 tests passed**.
-  - Current branch: `feat/cold-chain-backend-v1`, HEAD `35df87f docs: record backend scope decisions`.
+  - Current branch: `feat/cold-chain-backend-v1`, HEAD `77e998a`.
 
 ---
 
@@ -43,15 +45,17 @@ However, the TP also contains simplifications that **must not be carried into th
 
 Our current project does not blindly copy these shortcuts. It implements the target CDC rules where they differ. That is the right direction.
 
+The newly added **MQTT TP does not change this judgement**. It keeps the same two-field measurement (`temperature`, `humidity`) and adds a broker, a Django subscriber, and an LED actuator. Those are transport and demonstration concerns. The Cold Chain business rules — sensor identity, calibration of the reading to a refrigerator, thresholds, incidents, escalation, ACK, audit — must still be applied by the server. MQTT is now the **required V1 sensor transport**, but it must remain a thin adapter in front of the existing ingestion service; it must not become a second, weaker data path. The topic UUID is accepted as the sensor identifier, validated server-side, while the broker account provides transport authentication.
+
 The main remaining gap is **not business-logic contradiction**; it is **unfinished coverage** of the full CDC: dashboard/history, CSV, generic audit, silent-sensor incident, N3 management capabilities, API contract, frontend, and production hardening.
 
 ---
 
-## 3. CDC → TP → current project mapping
+## 3. CDC → TPs → current project mapping
 
 | CDC need | TP implementation | Current project | Assessment |
 |---|---|---|---|
-| **F1** Acquisition every 20 min, temp + humidity | `Dht11` model with `temp`, `hum`, `dt`; firmware/simulator assumed | ESP8266 firmware sends every 20 min; authenticated idempotent ingestion; `Measurement` stores temp, humidity, `measured_at`, `received_at` | **Aligned and stronger.** |
+| **F1** Acquisition every 20 min, temp + humidity | `Dht11` model with `temp`, `hum`, `dt`; firmware/simulator assumed | ESP8266 firmware sends every 20 min; idempotent ingestion; `Measurement` stores temp, humidity, `measured_at`, `received_at`; MQTT is the V1 transport, HTTP(S) remains the simulator/compatibility path | **Aligned and stronger. The MQTT adapter must reuse the transport-neutral ingestion service.** |
 | **F2** Configurable range, global or per refrigerator, admin/N3 | Hard-coded `MIN_OK = 2`, `MAX_OK = 8` in `DHT/api.py` and JS | `ThresholdPolicy` global/per-refrigerator, effective-dated, immutable, validated, no overlap; admin UI | **Target aligned; TP is a simplification.** |
 | **F3** Auto-create incident on out-of-range | `Dhtviews.perform_create` creates/increments an incident | Atomic incident creation/resolution, trigger/resolution measurements, threshold snapshot, single open incident per refrigerator/kind | **Aligned and stronger.** |
 | **F4** Time-based escalation N1 t=0, N2 1 h, N3 2 h, every 20 min; ACK does not stop | Operator cards shown by counter thresholds (`>0`/`>3`/`>6`); no real notifications or scheduler | Implemented in `notification_service.py`; per-recipient notifications, per-notification ACK, reminders, missed, retries, Telegram | **Current project follows the real CDC; TP only approximates the timing at a fixed 20-min cadence.** |
@@ -68,7 +72,7 @@ The main remaining gap is **not business-logic contradiction**; it is **unfinish
 
 ---
 
-## 4. Detailed analysis of the TP business logic
+## 4. Detailed analysis of the HTTP TP business logic
 
 ### 4.1 What is coherent with our vision
 
@@ -125,6 +129,45 @@ The CDC says ACK does not stop notifications or escalation. Our per-notification
 
 The TP intentionally stops at the pedagogical scope. These are not contradictions; they are missing target features. Our project already has authentication, roles, notifications, and parts of traceability. The rest is planned.
 
+### 4.3 MQTT TP: a transport variant that must not bypass the domain service
+
+The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-hour exercise. It demonstrates a Mosquitto broker, a Django MQTT subscriber, a polling dashboard, and a remote LED command. The encadrant now requires MQTT for the sensor link, so the transport is adopted for V1, but the TP is **not** a new business specification and must not replace the secure ingestion path. Its unsafe shortcuts are replaced, not copied.
+
+**What it does today:**
+
+- Mosquitto listens on plaintext `1883` with `allow_anonymous true`.
+- The ESP8266 publishes `{"temperature":…,"humidity":…}` every **5 seconds** to `sensors/esp8266-001/dht11`.
+- `manage.py mqtt_subscriber` subscribes to `sensors/+/dht11` and calls `Dht11.objects.create(...)` directly.
+- The dashboard polls the last 50 rows every 2 seconds.
+- The ESP8266 subscribes to `devices/esp8266-001/cmd/led` and switches its built-in LED on `ON`/`OFF`.
+
+**What is coherent:** it reuses the same DHT11 sensor and the same `temperature`/`humidity` fields. MQTT publish/subscribe is a legitimate IoT transport and is useful for a local real-time demonstration.
+
+**What must not be copied literally:**
+
+| MQTT TP element | Risk for Cold Chain | Required decision |
+|---|---|---|
+| `allow_anonymous true` on port `1883` | Any client can publish or subscribe; readings can be forged or intercepted. | Authenticate devices at the broker, restrict each device to its own topic with ACLs, and use TLS outside localhost. Never expose `1883` to the internet. |
+| 5-second publishing cadence | 240 times the CDC cadence, unnecessary load and storage, contradicts the 20-minute requirement. | Keep 20 minutes as the nominal cadence. A 5-second interval is allowed only for a short local demo. |
+| Device name embedded in the topic (`esp8266-001`) | The topic alone is spoofable; any publisher can claim another device. | Accept the topic UUID as the sensor identifier only on a private, authenticated broker, validate it against the active `Sensor` table, and document the shared-account residual risk; per-device ACLs remove it in V2. |
+| No credential, no idempotency key, no `measured_at` | Duplicates, lost readings, no replay protection, and no trustworthy measurement time. | Require a stable idempotency key and the sensor timestamp in the payload; use the same validation as HTTP. The broker account, not the topic, is the transport authentication. |
+| Direct `Dht11.objects.create(...)` in the subscriber | Bypasses refrigerator/sensor resolution, threshold selection, incident creation, and audit. | The subscriber must call the **same ingestion service** as HTTP. It must not write legacy or domain models directly. |
+| Server timestamp as the only time | Loses the difference between measurement time and reception time. | Persist both `measured_at` and `received_at`. |
+| LED command topic and remote actuator | Remote control is explicitly outside the CDC scope. | Keep the LED exercise inside the MQTT TP only. Do not add actuator endpoints or topics to the Cold Chain product. |
+| Wildcard topic with no mapping | Any publisher on the broker can inject data into the wildcard stream. | Validate the topic UUID against an existing active sensor before accepting a message; reject unknown/inactive sensors. |
+
+**Adopted MQTT V1 contract (topic as identity, broker as authentication):**
+
+- Topic: `coldchain/v1/sensors/{sensor_uuid}/measurements`; the UUID is the sensor identity and is validated against an existing active `Sensor`, not treated as a password.
+- Payload: `{"schema_version":1,"idempotency_key":"…","measured_at":"2026-12-10T08:00:00Z","temperature":4.2,"humidity":61.0}`. The HTTP sensor credential is not sent on MQTT.
+- QoS 1, `retain=false`; the adapter acknowledges after the ingestion transaction succeeds. Duplicates are absorbed by idempotency.
+- The subscriber is a dedicated long-running process (`manage.py mqtt_ingest`) with reconnect/backoff, not a request thread in the web server.
+- Broker: private bind, authentication required (`allow_anonymous false` by default), TLS when crossing an untrusted network. V1 may use one shared device account; per-device credentials/ACLs are the V2 hardening step.
+- MQTT is **ingest-only**. Dashboard, history, CSV, ACK, and audit stay on the HTTP API.
+- Explicitly not copied from the TP: anonymous public broker, 5-second cadence, direct `Dht11` write, LED actuator, HTTP secret in the payload.
+
+**Decision:** MQTT is the required V1 sensor transport (per the encadrant). We adopt topic-based identity in the correct way: the sensor stays simple, the broker is private and authenticated, the adapter validates UUID/payload and calls the shared ingestion service, and idempotency/timestamps are preserved. HTTP(S) remains the simulator/compatibility path. The residual shared-account spoofing risk is documented in [`security-policy.md`](security-policy.md) and removed by per-device ACLs in V2.
+
 ---
 
 ## 5. Current implementation state
@@ -158,6 +201,7 @@ The TP intentionally stops at the pedagogical scope. These are not contradiction
 - **N3 management capabilities:** N3 has history/export authority and is now specified to manage thresholds and equipment (refrigerators/sensors) by default; these management endpoints and permissions are not implemented yet.
 - **Security:** human auth and RBAC are implemented; HTTPS/TLS deployment and rate limiting are still operational tasks.
 - **Reliability:** SQLite tests pass; PostgreSQL concurrency verification is pending.
+- **MQTT ingestion (required V1 transport):** not implemented. The `temp/IOT_MQTT` TP is reference material, not a second ingestion path. The adapter needs a private authenticated broker, topic-UUID validation, a stable payload contract, and a subscriber that calls the existing ingestion service.
 
 ### 5.3 Not implemented / planned
 
@@ -173,6 +217,7 @@ The TP intentionally stops at the pedagogical scope. These are not contradiction
 - Health/readiness endpoints and production observability.
 - PostgreSQL integration tests.
 - Deployment to PythonAnywhere.
+- MQTT broker and ingestion adapter (required V1 sensor transport).
 
 ---
 
@@ -187,6 +232,7 @@ The TP intentionally stops at the pedagogical scope. These are not contradiction
 5. Silent-sensor incident at 40 minutes.
 6. Current-user endpoint and checked-in API contract.
 7. Frontend web dashboard.
+8. MQTT adapter with topic-UUID identity and a private authenticated broker, reusing the ingestion service.
 
 ### P1 — required before production
 
@@ -201,6 +247,7 @@ The TP intentionally stops at the pedagogical scope. These are not contradiction
 1. Native mobile app and push notifications.
 2. Advanced analytics/BI.
 3. Scale/capacity planning.
+4. Per-device MQTT credentials/ACLs and TLS hardening beyond the V1 private-broker profile.
 
 ---
 
@@ -214,16 +261,18 @@ The TP intentionally stops at the pedagogical scope. These are not contradiction
 6. **Device-side loss:** the firmware retries pending readings, but a not-yet-accepted reading is not persisted across a board reboot. The CDC says no received measurement should be lost; server-side persistence is satisfied, but device-side durability is a documented limitation.
 7. **Legacy data:** old `Dht11` measurements are deliberately not imported. This is a documented scope decision, not a CDC contradiction.
 8. **Security history:** the README notes secrets existed in an old Git commit. They must be revoked/rotated and history cleaned before publishing.
+9. **MQTT scope creep and spoofing:** the MQTT TP publishes every 5 seconds through an anonymous plaintext broker and writes `Dht11` rows directly. The transport is now required, but copying those shortcuts would bypass identity, idempotency, thresholds, and incidents. With a shared V1 broker account, one device can publish as another sensor; this is accepted only on a private authenticated broker and documented in [`security-policy.md`](security-policy.md). The LED actuator stays outside the Cold Chain scope.
+10. **Secrets in the MQTT reference sketch:** `temp/esp8266_dht_led.ino` hardcodes a Wi-Fi SSID/password and the MQTT project uses `DEBUG=True`, `ALLOWED_HOSTS=['*']`, and a development `SECRET_KEY`. Treat the Wi-Fi secret as exposed, rotate it, move device secrets to an ignored `secrets.h`, and do not reuse the TP settings in the product.
 
 ---
 
 ## 8. Conclusion
 
-**Coherence with the CDC:** the project is **coherent in its core business logic** and is **ahead of the TP** on authentication, multi-refrigerator modeling, incident atomicity, escalation, and per-notification traceability. It does **not** go outside the business logic of the project; it extends the TP toward the actual target CDC.
+**Coherence with the CDC:** the project is **coherent in its core business logic** and is **ahead of the TP** on authentication, multi-refrigerator modeling, incident atomicity, escalation, and per-notification traceability. It does **not** go outside the business logic of the project; it extends the TP toward the actual target CDC. The MQTT TP is now the required V1 transport: it is compatible only if the topic UUID is validated against the active sensor and the adapter feeds the same secure ingestion service, not if it replaces it with a direct database write.
 
 **Main caveat:** the project is currently a **backend-first prototype**, not yet a complete implementation of the CDC. The CDC's user-facing and governance requirements — dashboard/history, CSV, generic audit, silent-sensor detection, N3 management capabilities, frontend, and production hardening — remain to be delivered.
 
-**Recommended message to the professor:** the TP validated the core incident loop; the proposed CDC keeps that loop and formalizes the target rules (time-based escalation, multi-refrigerator, configurable thresholds, per-notification traceability, audit, CSV, silent sensor). The current prototype already implements the hard backend core; the remaining work is the read/dashboard/export/audit/frontend layer and production verification.
+**Recommended message to the professor:** the HTTP TP validated the core incident loop; the proposed CDC keeps that loop and formalizes the target rules (time-based escalation, multi-refrigerator, configurable thresholds, per-notification traceability, audit, CSV, silent sensor). MQTT is adopted as the V1 sensor transport with the topic UUID as the identity and a private authenticated broker; the adapter feeds the same secure ingestion service and does not change the business rules. The current prototype already implements the hard backend core; the remaining work is the MQTT adapter, read/dashboard/export/audit/frontend layer, and production verification.
 
 ---
 
@@ -233,4 +282,6 @@ The French CDC proposal for the professor is in:
 
 - `doc/cahier-des-charges-coldchain-v1.md`
 
-It includes the full functional and non-functional requirements, the role matrix, the incident/notification rules, the data model, the API proposal, the acceptance criteria, the current implementation status, and an annex mapping the TP to the proposed CDC.
+It includes the full functional and non-functional requirements, the role matrix, the incident/notification rules, the data model, the API proposal, the acceptance criteria, the current implementation status, and an annex mapping the HTTP and MQTT TPs to the proposed CDC.
+
+The professor-facing short version is generated from `doc/cdc-coldchain-version-courte.md` into `doc/cdc-coldchain-version-courte.pdf`; the MQTT transport decision is recorded in section 4.3 above and the trust model in [`security-policy.md`](security-policy.md).

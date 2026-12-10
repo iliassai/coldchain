@@ -5,7 +5,7 @@ Application Django pour le projet IoT **Cold Chain** : recevoir les mesures de t
 ## Fonctionnement
 
 ```text
-DHT11 → ESP8266/NodeMCU → Wi-Fi → API REST Django → SQLite → tableau de bord
+DHT11 → ESP8266/NodeMCU → Wi-Fi → broker MQTT → adaptateur → API Django → SQLite → tableau de bord
 ```
 
 - `monitoring/models.py` définit les réfrigérateurs, capteurs, identifiants capteur, seuils et mesures.
@@ -15,6 +15,8 @@ DHT11 → ESP8266/NodeMCU → Wi-Fi → API REST Django → SQLite → tableau d
 - `firmware/esp8266-dht11/` contient le sketch ESP8266, sans secrets versionnés.
 - `DHT/templates/DHT/dashboard.html` affiche la dernière mesure.
 - `projet/` contient la configuration Django.
+
+> `temp/IOT_MQTT/` et `temp/esp8266_dht_led.ino` sont le TP MQTT fourni par l'encadrant. Ils servent de référence pédagogique. MQTT est le transport V1 du capteur : l'UUID du topic identifie le capteur, mais le broker doit être privé et authentifié, et l'adaptateur doit réutiliser le même service métier (identité, idempotence, seuils, incidents) sans écrire directement dans les modèles. Le compte capteur partagé est accepté en V1 ; les credentials par capteur et les ACL par topic sont l'évolution V2. La commande de LED du TP est hors périmètre. Voir `doc/security-policy.md`.
 
 ## Prérequis sous Linux
 

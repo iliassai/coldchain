@@ -103,9 +103,21 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 - [x] Existing notification records keep their recipient, level, and destination; role changes affect future scheduling only.
 - [x] Telegram retries are at-least-once; an ambiguous provider timeout can produce a duplicate if Telegram accepted a message but the response was lost.
 
+### 8. MQTT ingestion adapter (V1 sensor transport)
+
+MQTT is the required V1 sensor transport (HTTPS remains the simulator/compatibility path). The supplied `temp/IOT_MQTT` project is reference material, not a production implementation. Follow the trust model in [security-policy.md](security-policy.md).
+
+- [x] Confirm the expected transport: MQTT for the connected sensor; HTTP(S) for simulator/tests/compatibility.
+- [ ] Define the topic and payload contract: `coldchain/v1/sensors/{sensor_uuid}/measurements`, with `schema_version`, `idempotency_key`, `measured_at`, `temperature`, `humidity`. Do not send the HTTP credential in the payload.
+- [ ] Implement a long-running `mqtt_ingest` command that parses the topic UUID, validates an existing active `Sensor`, and calls the existing ingestion service; reject direct model writes and auto-created sensors.
+- [ ] Configure broker authentication (`allow_anonymous false` by default), private bind, TLS outside the trusted network, and a separate adapter account. V1 may use one shared device account; per-device ACLs are V2.
+- [ ] Test valid ingestion, unknown/inactive sensor UUIDs, malformed topics, duplicate idempotency keys, malformed payloads, revoked broker access, and reconnection behavior.
+- [ ] Document that dashboard/history/export/ACK/audit remain HTTP-only and that the LED actuator is out of scope.
+- [ ] Choose a deployment target for the broker and subscriber; PythonAnywhere cannot host the long-running subscriber as-is.
+
 ## Remaining product decisions
 
-Temperature incidents require a valid sensor reading to resolve; administrators cannot close them manually. Keep measurement, audit, and notification data indefinitely without automated deletion. Develop and verify locally, then deploy to PythonAnywhere after backend completion. See [backend-architecture.md](backend-architecture.md#11-decisions-and-confirmed-scope) for the full decision register. The remaining planning input is expected production scale, which is needed before deployment capacity planning.
+Temperature incidents require a valid sensor reading to resolve; administrators cannot close them manually. Keep measurement, audit, and notification data indefinitely without automated deletion. Develop and verify locally, then deploy the Django app to PythonAnywhere after backend completion; the MQTT broker and adapter need a separate suitable host. See [backend-architecture.md](backend-architecture.md#11-decisions-and-confirmed-scope) for the full decision register. The remaining planning inputs are expected production scale and the broker/adapter hosting choice.
 
 ## Required tests before merge
 
@@ -121,6 +133,7 @@ Run the complete test suite after each task and before merge. Tests should use D
 - **Permissions:** each role can perform only allowed actions; level 1/2 cannot access resolved history or CSV exports; level 3 can access history/exports and thresholds but cannot manage users; unauthenticated and sensor-authenticated clients cannot use human-only endpoints.
 - **Audit:** important user and system actions create attributable timestamped events; secrets and credential material are absent from audit metadata; operator roles cannot mutate/delete history through the API.
 - **Notifications:** deterministic schedule assertions at 0, 60, 80, and 120 minutes; level 1 has five and level 2 has two sends by `t=80m`; level 3 first becomes due at `t=2h`; acknowledgement does not alter the schedule; resolved incident skips future sends; duplicate worker execution does not duplicate delivery records.
+- **MQTT adapter (V1):** a valid topic UUID is accepted through the shared service; unknown/inactive sensor UUIDs, malformed topics, and unauthorized broker access are rejected; duplicate keys do not duplicate measurements or incidents; malformed payloads are rejected; the topic is never treated as a password; the adapter does not write legacy `Dht11` rows directly or auto-create sensors.
 - **Failure handling:** queue publication failure leaves durable work discoverable; provider retry/failure is recorded; an ambiguous provider timeout follows the documented at-least-once behavior; worker restart recovers due tasks.
 - **Exports and monitoring:** date and refrigerator filters are honored; limits/pagination apply; CSV headers/rows are correct; unauthorized export is denied; dashboard aggregates match stored measurements/incidents.
 - **Silent sensor, if included:** no incident before the agreed timeout, one incident when timeout passes, no duplicates on repeated scheduler runs, and resolution after sensor recovery.

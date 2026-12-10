@@ -18,8 +18,8 @@ COVER = """
   <p class="subtitle">Supervision de la chaîne du froid, détection d'incidents et gestion des alertes</p>
   <p class="badge">Version courte · Proposition à valider</p>
   <div class="meta">
-    <span>Version 1.0</span>
-    <span>8 décembre 2026</span>
+    <span>Version 1.2</span>
+    <span>10 décembre 2026</span>
     <span>Équipe Cold Chain</span>
   </div>
 </header>

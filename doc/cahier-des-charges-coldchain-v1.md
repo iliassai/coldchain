@@ -1,7 +1,7 @@
 # Cahier des charges — Cold Chain Monitoring
 
-**Version :** 1.0  
-**Date :** 8 décembre 2026  
+**Version :** 1.2  
+**Date :** 10 décembre 2026  
 **Statut :** Proposition à valider par l'encadrant  
 **Objet :** Supervision de la chaîne du froid, détection d'incidents et gestion des alertes  
 **Équipe projet :** Cold Chain  
@@ -15,9 +15,9 @@ Cold Chain Monitoring est une application de supervision destinée aux enceintes
 
 Le présent document précise le périmètre, les règles métier, les exigences fonctionnelles et non fonctionnelles, l'architecture technique proposée, les livrables et les critères de recette de la solution. Il constitue la référence commune entre l'équipe projet et l'encadrant.
 
-La proposition retient une architecture Django / Django REST Framework, un capteur ESP8266 avec DHT11, une base SQLite en développement et PostgreSQL en production, un tableau de bord web, des exports CSV, une journalisation d'audit et des notifications Telegram pour la première version. La notification mobile native est proposée en évolution ultérieure, après validation de sa faisabilité.
+La proposition retient une architecture Django / Django REST Framework, un capteur ESP8266 avec DHT11 publiant par MQTT vers un broker privé et authentifié, une base SQLite en développement et PostgreSQL en production, un tableau de bord web, des exports CSV, une journalisation d'audit et des notifications Telegram pour la première version. La notification mobile native est proposée en évolution ultérieure, après validation de sa faisabilité.
 
-Le TP fourni par l'encadrant a servi de base pédagogique. Le présent cahier des charges reprend son cœur métier — plage 2–8 °C, création et clôture d'incident, accusé de réception et commentaire, archive — tout en remplaçant les simplifications du TP par les règles cibles du cahier des charges initial, notamment l'escalade temporelle des opérateurs, la gestion multi-réfrigérateurs, la traçabilité et les notifications.
+Les TP fournis par l'encadrant (HTTP et MQTT) ont servi de base pédagogique. Le présent cahier des charges reprend leur cœur métier — plage 2–8 °C, création et clôture d'incident, accusé de réception et commentaire, archive — tout en remplaçant leurs simplifications par les règles cibles du cahier des charges initial, notamment l'escalade temporelle des opérateurs, la gestion multi-réfrigérateurs, la traçabilité, les notifications et un transport MQTT sécurisé au niveau du broker.
 
 ---
 
@@ -86,6 +86,7 @@ Le TP fourni a permis de valider progressivement la logique métier : détection
 ### 4.2 Périmètre exclu
 
 - Pilotage, régulation ou commande à distance du réfrigérateur.
+- Commande d'actionneurs (LED, relais, etc.) : le TP MQTT illustre cette fonctionnalité, mais elle reste hors périmètre du produit.
 - Maintenance matérielle des capteurs.
 - Application mobile native complète dans la première version : Telegram assure le canal de notification initial ; la notification mobile native est proposée en évolution.
 - Analytique avancée de type BI.
@@ -100,6 +101,7 @@ Le TP fourni a permis de valider progressivement la logique métier : détection
 | Sujet | Proposition | Justification |
 |---|---|---|
 | Canal de notification V1 | Telegram | Canal prévu comme solution de secours dans le cahier des charges initial ; il est simple à mettre en œuvre et testable localement. |
+| Transport capteur | MQTT obligatoire pour le capteur connecté en V1 ; HTTP(S) conservé pour le simulateur, les tests et la compatibilité | MQTT est imposé par l'encadrant. Le capteur reste simple : l'identité est portée par l'UUID du capteur dans le topic, validée côté serveur ; le broker assure l'authentification du transport. Les deux transports réutilisent le même service d'ingestion et les mêmes contrôles. |
 | Application mobile | V2 | La faisabilité et le temps de développement d'une application mobile avec notifications push doivent être validés avec l'encadrant. |
 | Gestion des comptes V1 | Interface d'administration Django | Permet de livrer rapidement la création, la modification, la désactivation et l'attribution des rôles. Une interface dédiée pourra suivre. |
 | Base de données | SQLite en développement, PostgreSQL en production | SQLite simplifie le prototypage local ; PostgreSQL est requis pour les accès concurrents et le déploiement. |
@@ -119,7 +121,7 @@ Le TP fourni a permis de valider progressivement la logique métier : détection
 | **Opérateur niveau 1 (N1)** | Profil le plus technique, premier notifié | Consulter le dashboard, accuser réception, commenter, suivre les incidents ouverts. |
 | **Opérateur niveau 2 (N2)** | Responsable intermédiaire | Mêmes droits que N1 ; notifié après 1 heure si l'incident n'est pas résolu. |
 | **Opérateur niveau 3 (N3)** | Directeur général | Droits de N1 et N2, plus l'historique, l'export CSV, la configuration des seuils et la gestion des équipements. |
-| **Capteur / passerelle IoT** | Envoi des mesures | S'authentifier, publier des mesures de température et d'humidité de manière fiable et idempotente. |
+| **Capteur / passerelle IoT** | Envoi des mesures | Publier des mesures de température et d'humidité de manière fiable et idempotente, par MQTT en V1 ; HTTP(S) reste disponible pour le simulateur et la compatibilité. |
 | **Système / ordonnanceur** | Traitement automatique | Créer les incidents, planifier et envoyer les notifications, marquer les acquittements manqués, détecter les capteurs muets. |
 
 > Le niveau 3 pilote le métier et les équipements ; l'administrateur reste responsable des comptes, des rôles et de l'exploitation technique. L'administrateur observe les incidents en lecture seule et n'intervient pas dans leur traitement.
@@ -163,8 +165,10 @@ Le niveau 3 dispose par défaut de deux capacités de gestion : l'édition des s
 ### 6.1 F1 — Acquisition des mesures
 
 - Chaque capteur relève la température et l'humidité toutes les 20 minutes.
+- Le transport est indépendant des règles métier : MQTT est le transport V1 du capteur ; HTTP(S) reste disponible pour le simulateur, les tests et la compatibilité. Les deux alimentent le même service d'ingestion avec la même idempotence et les mêmes horodatages. Un message MQTT n'écrit jamais directement dans les modèles métier.
+- En MQTT, l'identité du capteur est portée par l'UUID présent dans le topic et validée côté serveur. Le topic est un identifiant, pas un secret ; l'authentification du transport est assurée par le compte du broker.
 - Chaque mesure est associée à un capteur, donc à un réfrigérateur.
-- Le capteur s'authentifie avec un identifiant de credential révocable ; le secret n'est jamais stocké en clair côté serveur.
+- En HTTP(S), le capteur s'authentifie avec un identifiant de credential révocable ; le secret n'est jamais stocké en clair côté serveur. En MQTT, le compte du broker authentifie le transport et l'UUID du topic identifie le capteur.
 - Chaque mesure porte un identifiant d'idempotence stable. Un rejeu avec la même clé et le même contenu renvoie la mesure existante sans créer de doublon. Une réutilisation de la même clé avec un contenu différent est rejetée.
 - Le serveur conserve l'horodatage de la mesure fourni par le capteur (`measured_at`) et l'horodatage de réception (`received_at`).
 - Les dates sont stockées et échangées en UTC, au format ISO 8601.
@@ -409,39 +413,44 @@ Contraintes structurantes :
 | Base de développement | SQLite |
 | Base de production | PostgreSQL |
 | Capteur | ESP8266 / NodeMCU + DHT11 |
+| Transport capteur V1 | MQTT via broker Mosquitto ; identité = UUID du capteur dans le topic, validée côté serveur |
+| Transport capteur de compatibilité | HTTP(S) + credential capteur (simulateur, tests, ancien firmware) |
 | Frontend web | React + TypeScript + Vite + shadcn/ui |
 | Graphiques | Bibliothèque de charts compatible React |
 | Notifications V1 | Telegram Bot API |
 | Notifications V2 | Application mobile et notifications push |
 | Ordonnanceur | Commande de gestion Django exécutée chaque minute (cron ou équivalent) |
 | Déploiement cible | PythonAnywhere ou équivalent |
-| Sécurité transport | HTTPS/TLS hors développement local |
+| Sécurité transport | Broker MQTT privé et authentifié, TLS recommandé (obligatoire hors réseau maîtrisé) ; HTTPS hors développement local |
 
 ### 9.2 Composants applicatifs
 
 ```text
 Capteur ESP8266/DHT11
         |
-        | HTTPS + credential capteur
-        v
-API Django REST /api/v1/
-        |
-        +--> Service d'ingestion idempotent
-        +--> Service de seuils et d'incidents
-        +--> Service de notifications et d'escalade
-        +--> Service d'audit
-        |
-        v
-PostgreSQL (production) / SQLite (développement)
-        |
-        +--> Ordonnanceur de notifications
-        +--> Telegram / push mobile
-        +--> Frontend web React
+        +--> MQTT (V1) --> Broker Mosquitto --> Adaptateur MQTT
+        |                (privé, authentifié)   (subscriber)
+        |                                          |
+        +--> HTTP(S) (compatibilité, simulateur) --+--> Service d'ingestion idempotent
+                                                       |
+                                 +---------------------+---------------------+
+                                 v                     v                     v
+                        Service de seuils     Service de notifications   Service d'audit
+                        et d'incidents        et d'escalade
+                                 |                     |
+                                 +---------------------+
+                                                       v
+                                 PostgreSQL (production) / SQLite (développement)
+                                                       |
+                                                       +--> Ordonnanceur de notifications
+                                                       +--> Telegram / push mobile
+                                                       +--> Frontend web React
 ```
 
 Principes :
 
 - Le backend est la source de vérité : ni le capteur ni le frontend ne décident de l'état d'un incident, du niveau d'escalade ou de l'envoi d'une notification.
+- L'ingestion est indépendante du transport : MQTT (V1) et HTTP(S) (compatibilité) appellent le même service et les mêmes contrôles (identité, idempotence, horodatages, seuils).
 - Les transitions d'incident et l'ingestion sont atomiques dans une transaction.
 - Les notifications sont persistées avant envoi ; l'ordonnanceur est idempotent.
 - Le frontend ne fait qu'afficher et déclencher des actions autorisées par l'API.
@@ -455,6 +464,16 @@ Principes :
 - Rotation et révocation des credentials capteurs.
 - Journalisation structurée et supervision des erreurs d'envoi.
 - Vérification des accès concurrents sur PostgreSQL avant mise en production.
+
+### 9.4 Politique de sécurité du transport MQTT
+
+Le capteur est un équipement contraint : il n'a pas à porter lui-même la sécurité (pas de certificat par capteur, pas de secret applicatif dans le payload). La sécurité est reportée sur trois points :
+
+1. **Broker** : écoute sur loopback ou réseau privé, jamais exposé sur Internet ; authentification obligatoire (`allow_anonymous false` par défaut) ; TLS obligatoire dès que le lien traverse un réseau non maîtrisé ; compte partagé des capteurs accepté en V1, avec montée vers un credential par capteur et des ACL par topic en V2.
+2. **Adaptateur** : unique abonné autorisé à ingérer ; il valide le topic, l'UUID du capteur, l'existence et l'activité du capteur, le schéma et les bornes du payload ; il appelle le service d'ingestion et n'écrit jamais directement dans les modèles.
+3. **Service d'ingestion** : conserve l'identité, l'idempotence, les horodatages, les seuils et les incidents.
+
+Le topic porte l'identité (`coldchain/v1/sensors/{sensor_uuid}/measurements`), pas l'authentification. Le mode anonyme n'est autorisé que comme commutateur de développement explicite, lié à loopback. Le risque résiduel — un capteur partageant le compte broker peut publier sous l'identité d'un autre — est accepté pour la V1 pédagogique et documenté dans `doc/security-policy.md` ; il est réduit en V2 par des credentials par capteur.
 
 ---
 
@@ -492,7 +511,17 @@ Principes :
 | POST | `/api/v1/ingest/measurements/` | Envoi d'une mesure authentifiée par credential capteur |
 | POST | `/api/post` | Adaptateur de compatibilité pour l'ancien payload `temp`/`hum` |
 
-L'ingestion exige un credential capteur et une clé d'idempotence. Le capteur ne fournit pas lui-même son `sensor_id` : l'identité est déduite du credential côté serveur.
+L'ingestion HTTP exige un credential capteur et une clé d'idempotence. Le capteur ne fournit pas lui-même son `sensor_id` : l'identité est déduite du credential côté serveur. Ce chemin reste disponible pour le simulateur, les tests et l'ancien firmware.
+
+**Transport MQTT V1 (capteur connecté).** Contrat proposé :
+
+- topic de publication `coldchain/v1/sensors/{sensor_uuid}/measurements` ; abonnement de l'adaptateur `coldchain/v1/sensors/+/measurements` ;
+- l'UUID du topic identifie le capteur ; il est validé côté serveur (UUID valide, capteur existant et actif) ; le topic n'est pas un secret ;
+- payload JSON `{"schema_version":1,"idempotency_key":"…","measured_at":"…Z","temperature":4.2,"humidity":61.0}` ; le secret HTTP du capteur n'est **pas** envoyé sur MQTT ;
+- QoS 1, `retain=false`, accusé après validation et commit ; les doublons sont absorbés par l'idempotence ;
+- broker Mosquitto privé et authentifié ; `allow_anonymous false` par défaut ; TLS obligatoire hors réseau maîtrisé ; compte capteur partagé accepté en V1, credentials par capteur et ACL par topic en V2 ;
+- subscriber dédié (`manage.py mqtt_ingest`) qui appelle le même service d'ingestion que HTTP ; il n'écrit jamais directement dans les modèles ;
+- MQTT reste un canal d'**ingestion** : dashboard, historique, exports, accusés et audit restent exposés par l'API HTTP. La commande de LED du TP est hors périmètre.
 
 ### 10.4 Monitoring, incidents et notifications
 
@@ -524,7 +553,7 @@ L'ingestion exige un credential capteur et une clé d'idempotence. Le capteur ne
 
 | Catégorie | Exigence |
 |---|---|
-| **Sécurité** | Authentification de chaque utilisateur ; contrôle d'accès côté serveur selon le rôle ; communications capteur–serveur chiffrées hors développement local ; credentials capteurs hachés, révocables et rotatifs ; protection CSRF pour les sessions web ; limitation de débit sur les endpoints sensibles ; aucun secret dans le dépôt. |
+| **Sécurité** | Authentification de chaque utilisateur ; contrôle d'accès côté serveur selon le rôle ; credentials capteurs HTTP hachés, révocables et rotatifs ; protection CSRF pour les sessions web ; limitation de débit sur les endpoints sensibles ; aucun secret dans le dépôt. MQTT V1 : broker privé et authentifié, `allow_anonymous false` par défaut, TLS hors réseau maîtrisé, identité du capteur validée depuis le topic, compte partagé accepté en V1 avec montée vers des ACL par capteur. Détail : `doc/security-policy.md`. |
 | **Traçabilité** | Journal d'audit append-only pour les actions significatives ; incidents, notifications, accusés et commentaires non modifiables par les opérateurs ; acteur, date et objet enregistrés. |
 | **Fiabilité** | Toute mesure reçue par le serveur est persistée ; les rejeux sont idempotents ; les transitions d'incident sont atomiques ; un seul incident ouvert par périmètre ; l'ordonnanceur respecte le calendrier d'escalade et persiste les résultats d'envoi. |
 | **Performance** | Rythme nominal : une mesure toutes les 20 minutes par capteur ; temps de réponse API cible inférieur à 500 ms en environnement local ; pagination et plage de dates bornée pour l'historique ; indexation adaptée. |
@@ -532,7 +561,7 @@ L'ingestion exige un credential capteur et une clé d'idempotence. Le capteur ne
 | **Maintenabilité** | Séparation des responsabilités par domaine ; code lisible ; migrations versionnées ; tests automatisés ; documentation technique à jour. |
 | **Portabilité** | Configuration par variables d'environnement ; SQLite en local et PostgreSQL en production ; pas de dépendance à un poste de développeur particulier. |
 | **Exploitabilité** | Exports CSV compatibles tableur ; sauvegardes et restauration documentées ; logs exploitables ; endpoints de santé ; procédure de rotation des credentials. |
-| **Compatibilité** | Les anciennes routes `/api/get` et `/api/post` restent disponibles pendant la migration, puis sont dépréciées proprement. |
+| **Compatibilité** | MQTT est le transport V1 du capteur ; HTTP(S) et les anciennes routes `/api/get` et `/api/post` restent disponibles pour le simulateur, les tests et la migration, puis sont dépréciées proprement sans modifier le contrat métier. |
 | **Disponibilité** | Pas d'exigence de haute disponibilité pour la V1 ; le système doit toutefois résister aux redémarrages de l'ordonnanceur et aux erreurs temporaires du fournisseur de notifications. |
 
 ---
@@ -541,7 +570,7 @@ L'ingestion exige un credential capteur et une clé d'idempotence. Le capteur ne
 
 | Livrable | Contenu | Échéance |
 |---|---|---|
-| **Cahier des charges** | Le présent document | 8 décembre 2026 |
+| **Cahier des charges** | Le présent document | 10 décembre 2026 |
 | **Conception** | Architecture, modèle de données, maquettes du dashboard, contrat d'API | À définir avec l'encadrant |
 | **Prototype** | Backend Django/DRF, capteur ou simulateur, dashboard web, notifications Telegram | À définir avec l'encadrant |
 | **Documentation** | Guide d'utilisation, documentation technique, procédure d'installation et d'exploitation | À définir avec l'encadrant |
@@ -564,9 +593,11 @@ L'ingestion exige un credential capteur et une clé d'idempotence. Le capteur ne
 
 | Exigence | Test | Résultat attendu |
 |---|---|---|
-| **F1** | Envoyer une mesure valide avec un credential capteur | La mesure est acceptée, associée au bon capteur/réfrigérateur et visible dans l'historique. |
+| **F1** | Publier une mesure MQTT valide sur le topic d'un capteur actif | La mesure est acceptée, associée au bon capteur/réfrigérateur et visible dans l'historique. |
+| **F1** | Publier sur le topic d'un UUID inconnu, inactif ou malformé | Le message est rejeté et journalisé ; aucune mesure n'est créée. |
 | **F1** | Rejouer la même mesure avec la même clé | Aucun doublon ; la mesure existante est renvoyée. |
-| **F1** | Envoyer une mesure sans credential ou avec un credential révoqué | La requête est rejetée (401/403). |
+| **F1** | Envoyer une mesure HTTP sans credential ou avec un credential révoqué | La requête est rejetée (401/403) ; ce chemin reste réservé au simulateur et à la compatibilité. |
+| **F1** | Tenter de joindre le broker en anonyme sur un réseau exposé | La configuration est refusée ; le mode anonyme reste limité au développement local sur loopback. |
 | **F2** | Modifier l'intervalle global ou d'un réfrigérateur | La prochaine mesure utilise le nouvel intervalle ; les incidents passés ne sont pas réécrits. |
 | **F2** | Connecté en N3, créer un intervalle ou modifier un réfrigérateur/capteur | L'opération est autorisée et tracée dans l'audit. |
 | **F3** | Envoyer une mesure hors intervalle | Un incident est créé automatiquement et apparaît dans le journal. |
@@ -602,6 +633,7 @@ L'ingestion exige un credential capteur et une clé d'idempotence. Le capteur ne
 | Absence d'audit générique | Traçabilité incomplète | Implémenter les événements append-only avant la recette finale. |
 | Accès concurrents sur SQLite | Risque de doublons ou d'incohérences | Utiliser PostgreSQL en production et tester les verrous et contraintes. |
 | Capteur muet non détecté | Perte de surveillance silencieuse | Implémenter F11 et tester le seuil de 40 minutes. |
+| Broker MQTT mal configuré (anonyme, exposé, sans TLS) | Injection ou interception de mesures | Broker privé et authentifié, `allow_anonymous false` par défaut, TLS hors réseau maîtrisé ; identité validée depuis le topic ; ACL par capteur en V2. |
 | Mesure perdue côté capteur avant réception | Trou dans l'historique | Réessais avec la même clé ; documenter la limite de persistance après redémarrage du capteur. |
 | Volume de données croissant | Lenteur des requêtes | Pagination, indexation, plage de dates bornée, export streamé. |
 | Secrets dans l'historique Git | Fuite de credentials | Révoquer et renouveler les secrets ; nettoyer l'historique avant publication. |
@@ -623,10 +655,11 @@ L'ingestion exige un credential capteur et une clé d'idempotence. Le capteur ne
 8. **Anciennes données :** confirmer l'absence d'import des mesures `Dht11` historiques.
 9. **Temps réel :** confirmer que le polling périodique suffit pour la V1, sans WebSocket.
 10. **Accès au journal d'audit :** confirmer que seul l'administrateur consulte l'audit, ou ouvrir un accès en lecture seule au N3 pour la gouvernance.
+11. **Transport MQTT :** confirmer le profil de sécurité V1 : broker privé et authentifié, compte capteur partagé accepté, identité portée par le topic et validée côté serveur, montée vers des credentials par capteur en V2.
 
 ---
 
-## 16. État d'avancement du prototype au 8 décembre 2026
+## 16. État d'avancement du prototype au 10 décembre 2026
 
 Cette section est indicative : elle permet de situer le prototype actuel par rapport au présent cahier des charges. Elle ne réduit pas le périmètre cible.
 
@@ -636,6 +669,7 @@ Cette section est indicative : elle permet de situer le prototype actuel par rap
 | Réfrigérateurs, capteurs et credentials | Implémenté | Modèles, credential haché et révocable, provisioning. |
 | Seuils globaux et par réfrigérateur | Implémenté | Politiques datées, immuables, sans chevauchement. |
 | Ingestion authentifiée et idempotente | Implémenté | `/api/v1/ingest/measurements/` et adaptateur `/api/post`. |
+| Adaptation MQTT V1 | Non implémentée | Transport requis pour le capteur connecté ; l'adaptateur devra réutiliser le service d'ingestion, valider l'UUID du topic et ne jamais écrire directement dans les modèles. |
 | Détection et résolution d'incident de température | Implémenté | Transactions atomiques, contrainte d'unicité, gestion des mesures obsolètes. |
 | Notifications et escalade Telegram | Implémenté | N1 à t=0, N2 à 1 h, N3 à 2 h, rappels toutes les 20 min. |
 | Accusé de réception et commentaires | Implémenté | Par notification, avec auteur, date et chronologie. |
@@ -681,8 +715,13 @@ Cette section est indicative : elle permet de situer le prototype actuel par rap
 | Absence d'audit | Remplacé | Journal d'audit append-only. |
 | Absence de détection de capteur muet | Remplacé | Incident de silence après 40 minutes, à valider. |
 | Dashboard avec graphiques | Conservé et étendu | Ajout du filtre de dates, du multi-réfrigérateur et de la consultation mobile. |
+| TP MQTT : broker Mosquitto | Transport V1 retenu | MQTT est le transport du capteur connecté ; HTTP(S) reste le chemin de compatibilité. |
+| TP MQTT : publication toutes les 5 secondes | Non repris | La cadence cible reste 20 minutes ; 5 secondes seulement pour une démonstration courte. |
+| TP MQTT : broker anonyme sur `1883` | Remplacé | Broker privé et authentifié, `allow_anonymous false` par défaut ; ACL par capteur en V2 ; TLS hors réseau maîtrisé. |
+| TP MQTT : subscriber écrivant directement `Dht11` | Remplacé | Le subscriber valide le topic et appelle le même service d'ingestion (identité, idempotence, seuils, incidents). |
+| TP MQTT : commande de LED | Exclu | La commande d'actionneurs est hors périmètre du produit. |
 
-**Conclusion :** le TP est un sous-ensemble pédagogique cohérent avec le cœur métier. Le présent cahier des charges conserve ce cœur et remplace explicitement les règles simplifiées du TP par les règles cibles du cahier des charges initial.
+**Conclusion :** les deux TP sont des sous-ensembles pédagogiques cohérents avec le cœur métier. Le présent cahier des charges conserve ce cœur, traite le TP HTTP comme référence fonctionnelle et le TP MQTT comme transport V1 du capteur connecté (identité par topic, broker privé et authentifié), et remplace explicitement leurs règles simplifiées par les règles cibles du cahier des charges initial.
 
 ### B. Glossaire
 
@@ -701,7 +740,7 @@ Cette section est indicative : elle permet de situer le prototype actuel par rap
 | Rôle | Nom | Date | Avis / signature |
 |---|---|---|---|
 | Porteur du besoin / encadrant | À renseigner |  |  |
-| Équipe projet | Cold Chain | 8 décembre 2026 | Proposition |
+| Équipe projet | Cold Chain | 10 décembre 2026 | Proposition |
 | Vérificateur / recette | À renseigner |  |  |
 
 ---
