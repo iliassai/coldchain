@@ -1,9 +1,9 @@
 # Backend implementation plan
 
-**Status:** V1 backend features implemented (read APIs, MQTT adapter, CSV exports, audit journal, silent sensors, N3 business APIs, API contract, local seed/smoke workflow); remaining work is browser authentication, PostgreSQL verification, operational hardening, and hosting
+**Status:** V1 backend features implemented (read APIs, MQTT adapter, CSV exports, audit journal, silent sensors, N3 business APIs, API contract, local seed/smoke workflow, health checks, and PostgreSQL verification); remaining work is browser authentication, hosting selection, and deployment failure drills
 **Architecture reference:** [Backend architecture](backend-architecture.md)
 
-This plan turns the backend proposal into staged, reviewable work. The implementation branch has completed the V1 backend feature set and contract/smoke milestone; see [progress checkpoint](progress.md) for verified state and remaining operations work.
+This plan turns the backend proposal into staged, reviewable work. The implementation branch has completed the V1 backend feature set, PostgreSQL integration checks, and operational notes; see [progress checkpoint](progress.md) for verified state and remaining work.
 
 ## Branch
 
@@ -98,9 +98,9 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 
 - [x] Confirm scope: one silence incident per sensor after 40 minutes without an accepted reading; resolve on that sensor's next valid reading and use the existing operator escalation ladder.
 - [x] Implement sensor-specific silence incidents and tests. Their trigger has no measurement; a recovery reading may also open a separate temperature incident if it is out of range.
-- [ ] Add liveness/readiness endpoints, structured logging, and operational notes for backups, migrations, and credential rotation.
+- [x] Add liveness/readiness endpoints, structured logging, and operational notes for backups, migrations, and credential rotation. See [operations.md](operations.md).
 - [ ] Verify worker and API behavior after restart and during provider/database/queue failure conditions.
-- [ ] Run PostgreSQL integration tests for row locking and database-specific constraints; SQLite results do not cover these behaviors.
+- [x] Run PostgreSQL integration tests for row locking and database-specific constraints; see [operations.md](operations.md) and [progress.md](progress.md).
 - [x] Existing notification records keep their recipient, level, and destination; role changes affect future scheduling only.
 - [x] Telegram retries are at-least-once; an ambiguous provider timeout can produce a duplicate if Telegram accepted a message but the response was lost.
 

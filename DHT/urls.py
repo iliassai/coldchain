@@ -18,10 +18,13 @@ from monitoring.views import (
     SensorUpdateView,
     ThresholdPolicyCreateView,
 )
+from monitoring.health import live, ready
 
 from . import api, views
 
 urlpatterns = [
+    path("api/v1/health/live/", live, name="health-live"),
+    path("api/v1/health/ready/", ready, name="health-ready"),
     path('test/', views.test),
     path("api/get", api.Dlist, name='json'),
     path("api/post", api.Dhtviews.as_view(), name='json'),

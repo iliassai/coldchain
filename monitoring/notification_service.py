@@ -216,7 +216,7 @@ def deliver_due_notifications(*, now=None, sender=None, test_only=False):
 
     for notification_id in due_ids.iterator():
         with transaction.atomic():
-            notification = IncidentNotification.objects.select_for_update().select_related(
+            notification = IncidentNotification.objects.select_for_update(of=("self",)).select_related(
                 "incident__refrigerator", "incident__sensor", "incident__trigger_measurement",
                 "incident__threshold_policy", "measurement__threshold_policy",
             ).get(pk=notification_id)

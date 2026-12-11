@@ -198,13 +198,13 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 - Append-only audit journal, admin-only audit API, and audited administrative actions.
 - Silent-sensor incidents with recovery on the next valid reading.
 - MQTT ingestion adapter over the shared service with topic-UUID validation.
-- 99 Django tests pass; `manage.py check` passes.
+- 104 Django tests pass on SQLite and PostgreSQL 17; `manage.py check` passes.
 
 ### 5.2 Partially implemented
 
 - **Account management:** Django admin supports create/modify/deactivate and roles, and significant changes are audited, but there is no dedicated API/UI.
 - **Security:** human auth and RBAC are implemented; HTTPS/TLS deployment, broker authentication, and rate limiting are still operational tasks.
-- **Reliability:** SQLite tests pass; PostgreSQL concurrency verification is pending.
+- **Reliability:** SQLite and PostgreSQL 17 tests pass, including row-locking and database-constraint checks. Deployment-specific worker/provider failure drills remain.
 - **MQTT operations:** the adapter and topic contract are implemented, but the private broker configuration, TLS profile, and long-running deployment remain to be provisioned.
 - **API contract:** checked in at `doc/api/openapi.yaml`; fake local seed data and role-by-role smoke steps are in `doc/api/smoke-test.md`. There is no browser login/token endpoint.
 

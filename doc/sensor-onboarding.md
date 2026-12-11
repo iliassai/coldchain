@@ -101,11 +101,17 @@ If the serial output reports an error:
 - HTTP 401/403: verify the full current credential and that its sensor and refrigerator are active. Reissuing a credential revokes the previous one.
 - HTTP 400: inspect the response body and payload; ensure a valid temperature/humidity reading and non-empty idempotency key.
 
-## MQTT transport (V1 target, not yet implemented here)
+## MQTT transport
 
 The MQTT TP in `temp/IOT_MQTT/` and `temp/esp8266_dht_led.ino` is a separate pedagogical exercise. Its unsafe shortcuts are **not** part of Cold Chain: anonymous plaintext broker, 5-second publishing, direct `Dht11` writes, and a LED command. Do not use that configuration for Cold Chain measurements.
 
-MQTT is the required V1 transport for the connected sensor. The current HTTP credential flow above is still the only implemented ingestion path; the adapter is on the backend roadmap. When it lands, the correct model is:
+MQTT is the required V1 sensor transport, and `python manage.py mqtt_ingest` is implemented. The ESP8266 sketch in this repository currently uses HTTP, so the steps above remain the tested physical-device path. To run the adapter, configure a private authenticated broker, set `MQTT_BROKER_HOST`, `MQTT_BROKER_PORT`, `MQTT_USERNAME`, `MQTT_PASSWORD`, and `MQTT_TLS`, then start the command in its own process:
+
+```bash
+python manage.py mqtt_ingest
+```
+
+The MQTT contract is:
 
 - publish to `coldchain/v1/sensors/{sensor_uuid}/measurements`; the topic UUID is the sensor identity, validated server-side against an active `Sensor`;
 - do **not** send the HTTP sensor credential in the payload; the broker account is the transport authentication;

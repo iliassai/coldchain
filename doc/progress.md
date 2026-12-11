@@ -64,7 +64,7 @@ This snapshot records the backend implementation and the local sensor flow. The 
 - **PythonAnywhere is ruled out.** The Django app, PostgreSQL, MQTT broker, and long-running adapter need a VPS or container host; the concrete platform and sizing remain open.
 - The MQTT reference material is committed under `temp/` with Wi-Fi credentials replaced by placeholders; `temp/secrets.h` is ignored.
 
-The read APIs, MQTT adapter, CSV exports, silent-sensor incidents, audit journal, N3 business APIs, OpenAPI contract, and local seed/smoke workflow are now complete. Next: browser authentication decision, operational hardening, PostgreSQL verification, and hosting. See [next-session-backend.md](next-session-backend.md) for the handoff and [frontend-kickstart.md](frontend-kickstart.md) for the mock-first React plan.
+The read APIs, MQTT adapter, CSV exports, silent-sensor incidents, audit journal, N3 business APIs, OpenAPI contract, local seed/smoke workflow, operational hardening, and PostgreSQL checks are complete. Next: estimate production scale, choose hosting, and resolve browser authentication. See [next-session-backend.md](next-session-backend.md) for the handoff and [frontend-kickstart.md](frontend-kickstart.md) for the mock-first React plan.
 
 ## Backend completion milestone (11 December 2026)
 
@@ -80,11 +80,11 @@ The V1 backend roadmap is implemented on `feat/cold-chain-backend-v1`:
 
 ### Remaining before production
 
-1. Add liveness/readiness endpoints, structured logging, and operational notes for backups, migrations, and credential rotation.
-2. Run PostgreSQL integration tests for row locking and database-specific constraints; SQLite does not validate PostgreSQL concurrency behavior.
-3. Select and document the VPS/container platform for Django, PostgreSQL, the MQTT broker, and the adapter. PythonAnywhere is ruled out.
-4. Choose and implement an operator browser authentication flow; the API currently has no login/token endpoint. Then finish the CORS/CSRF/proxy topology for live frontend integration.
-5. Build the React frontend; mock work can continue in parallel.
+1. Select and document the VPS/container platform for Django, PostgreSQL, the MQTT broker, and the adapter. PythonAnywhere is ruled out.
+2. Choose and implement an operator browser authentication flow; the API currently has no login/token endpoint. Then finish the CORS/CSRF/proxy topology for live frontend integration.
+3. Build the React frontend; mock work can continue in parallel.
+
+Operational health checks and request logging are implemented. PostgreSQL 17 and SQLite full suites each pass (104 tests). The PostgreSQL run exposed a nullable-join `FOR UPDATE` error in notification delivery; limiting the lock to the notification row fixed it. See [operations.md](operations.md) for PostgreSQL test setup.
 
 The OpenAPI contract is [`api/openapi.yaml`](api/openapi.yaml); local demo fixtures and role-by-role checks are in [`api/smoke-test.md`](api/smoke-test.md). `python manage.py seed_demo_data` requires `DJANGO_DEBUG=true`, the explicit `COLDCHAIN_ALLOW_DEMO_SEED=true` opt-in, and SQLite; it creates only fake data.
 

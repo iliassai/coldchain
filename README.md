@@ -23,14 +23,15 @@ DHT11 → ESP8266/NodeMCU → Wi-Fi → broker MQTT → adaptateur → API Djang
 - `doc/cahier-des-charges-coldchain-v1.md` — cahier des charges détaillé (v1.3).
 - `doc/cdc-coldchain-version-courte.md` / `.pdf` — version courte destinée à l'encadrant.
 - `doc/progress.md` — état vérifié et prochaines tâches backend.
-- `doc/next-session-backend.md` — passation pour l'authentification du navigateur, la vérification PostgreSQL et l'exploitation.
+- `doc/first-run.md` — guide pas-à-pas après le clonage : installation, `.env`, base, serveur, données de démo, capteur et tests.
+- `doc/next-session-backend.md` — passation pour le choix de l'hébergement et l'authentification du navigateur.
 - `doc/api/openapi.yaml` / `doc/api/smoke-test.md` — contrat API, données locales de démonstration et vérification par rôle.
 - `doc/frontend-kickstart.md` — démarrage du frontend React/mock (CDC expliqué, écrans, formes d'API, fixtures).
 - `doc/security-policy.md` — modèle de confiance MQTT et risques acceptés.
 - `doc/backend-architecture.md`, `doc/backend-implementation-plan.md` — architecture et plan backend.
 - `doc/frontend-readiness.md`, `doc/frontend-implementation-plan.md` — portée frontend.
 
-Le backend V1 est complété : API de lecture, adaptateur MQTT, exports CSV, audit append-only, incidents de capteur muet et permissions métier N3. Le contrat OpenAPI et les données locales de smoke-test sont disponibles. Il reste la vérification PostgreSQL, le durcissement opérationnel, le choix de l'hébergement et la décision sur l'authentification du navigateur. Le frontend peut démarrer avec des données simulées; l'API ne fournit pas encore de route de connexion opérateur.
+Le backend V1 est complété : API de lecture, adaptateur MQTT, exports CSV, audit append-only, incidents de capteur muet et permissions métier N3. Les contrôles de santé, la journalisation structurée et les notes d'exploitation sont en place; les tests SQLite et PostgreSQL 17 passent. Il reste le choix de l'hébergement et la décision sur l'authentification du navigateur. Le frontend peut démarrer avec des données simulées; l'API ne fournit pas encore de route de connexion opérateur.
 
 ## Prérequis sous Linux
 

@@ -18,6 +18,32 @@ tags:
   - name: Audit
   - name: Device ingestion
 paths:
+  /api/v1/health/live/:
+    get:
+      tags: [Monitoring]
+      summary: Check that the web process is running
+      responses:
+        '200':
+          description: Process is alive
+          content:
+            application/json:
+              schema: {type: object, properties: {status: {type: string, enum: [ok]}}, required: [status]}
+  /api/v1/health/ready/:
+    get:
+      tags: [Monitoring]
+      summary: Check database readiness
+      description: Checks the configured database connection without returning dependency details.
+      responses:
+        '200':
+          description: Database is available
+          content:
+            application/json:
+              schema: {type: object, properties: {status: {type: string, enum: [ok]}}, required: [status]}
+        '503':
+          description: Database is unavailable
+          content:
+            application/json:
+              schema: {type: object, properties: {status: {type: string, enum: [unavailable]}}, required: [status]}
   /api/v1/users/me/:
     get:
       tags: [Identity]

@@ -362,8 +362,8 @@ The V1 read APIs, audit and N3 permissions, silent-sensor incidents, MQTT ingest
 
 1. Choose and implement an operator browser authentication flow; no API login/token endpoint currently exists.
 2. Document the local frontend proxy and CORS/CSRF behavior for the selected web authentication topology.
-3. Add liveness/readiness endpoints, structured logging, and operational notes for backups, migrations, and credential rotation.
-4. Verify concurrency-sensitive behavior and database-specific constraints against PostgreSQL; check worker/provider recovery behavior.
+3. Health checks, JSON request logging, and operational notes are implemented in [operations.md](operations.md).
+4. PostgreSQL 17 concurrency and constraint checks pass; worker/provider recovery under failure still needs deployment-level verification.
 5. Estimate production scale and select a VPS/container platform for Django, PostgreSQL, the broker, and the long-running adapter. PythonAnywhere is ruled out.
 6. Build the React frontend with mocks in parallel; switch to live integration after the API readiness gate passes.
 

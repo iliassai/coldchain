@@ -58,6 +58,7 @@ EXPORT_MAX_ROWS = int(os.environ.get("EXPORT_MAX_ROWS", "100000"))
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "projet.middleware.RequestLoggingMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -86,14 +87,22 @@ TEMPLATES = [
 WSGI_APPLICATION = "projet.wsgi.application"
 
 # Database
-DATABASE_NAME = Path(os.environ.get("DJANGO_DB_NAME", BASE_DIR / "db-v2.sqlite3"))
-if not DATABASE_NAME.is_absolute():
-    DATABASE_NAME = BASE_DIR / DATABASE_NAME
+DATABASE_ENGINE = os.environ.get("DJANGO_DB_ENGINE", "django.db.backends.sqlite3")
+if DATABASE_ENGINE == "django.db.backends.sqlite3":
+    DATABASE_NAME = Path(os.environ.get("DJANGO_DB_NAME", BASE_DIR / "db-v2.sqlite3"))
+    if not DATABASE_NAME.is_absolute():
+        DATABASE_NAME = BASE_DIR / DATABASE_NAME
+else:
+    DATABASE_NAME = os.environ.get("DJANGO_DB_NAME", "coldchain")
 
 DATABASES = {
     "default": {
-        "ENGINE": "django.db.backends.sqlite3",
+        "ENGINE": DATABASE_ENGINE,
         "NAME": DATABASE_NAME,
+        "USER": os.environ.get("DJANGO_DB_USER", ""),
+        "PASSWORD": os.environ.get("DJANGO_DB_PASSWORD", ""),
+        "HOST": os.environ.get("DJANGO_DB_HOST", ""),
+        "PORT": os.environ.get("DJANGO_DB_PORT", ""),
     }
 }
 
@@ -134,6 +143,14 @@ EMAIL_BACKEND = (
     if EMAIL_HOST_USER and EMAIL_HOST_PASSWORD
     else "django.core.mail.backends.console.EmailBackend"
 )
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "formatters": {"json": {"()": "projet.logging_setup.JsonFormatter"}},
+    "handlers": {"console": {"class": "logging.StreamHandler", "formatter": "json"}},
+    "root": {"handlers": ["console"], "level": "INFO"},
+}
 
 # Optional Telegram notifications.
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
