@@ -148,6 +148,24 @@ def create_measurement_notifications(
 def _notification_text(notification):
     incident = notification.incident
     prefix = "[TEST] " if incident.is_test else ""
+    if incident.kind == Incident.Kind.SENSOR_SILENT:
+        if notification.trigger_type == IncidentNotification.TriggerType.MEASUREMENT:
+            measurement = notification.measurement
+            return (
+                f"{prefix}Cold Chain sensor recovered at {incident.refrigerator.name}\n"
+                f"Sensor: {incident.sensor.name}\n"
+                f"Reading: {measurement.temperature} °C at {measurement.measured_at.isoformat()}\n"
+                f"Silence incident is resolved. Operator level: {notification.escalation_level}\n"
+                "Open the Cold Chain app to acknowledge this notification and add a comment."
+            )
+        last_seen = incident.sensor.last_seen_at
+        return (
+            f"{prefix}Cold Chain sensor silent at {incident.refrigerator.name}\n"
+            f"Sensor: {incident.sensor.name}\n"
+            f"No accepted reading since {last_seen.isoformat() if last_seen else 'unknown'}.\n"
+            f"Operator level: {notification.escalation_level}\n"
+            "Open the Cold Chain app to acknowledge this notification and add a comment."
+        )
     if notification.trigger_type == IncidentNotification.TriggerType.MEASUREMENT:
         measurement = notification.measurement
         policy = measurement.threshold_policy
@@ -199,8 +217,8 @@ def deliver_due_notifications(*, now=None, sender=None, test_only=False):
     for notification_id in due_ids.iterator():
         with transaction.atomic():
             notification = IncidentNotification.objects.select_for_update().select_related(
-                "incident__refrigerator", "incident__trigger_measurement", "incident__threshold_policy",
-                "measurement__threshold_policy",
+                "incident__refrigerator", "incident__sensor", "incident__trigger_measurement",
+                "incident__threshold_policy", "measurement__threshold_policy",
             ).get(pk=notification_id)
             if notification.delivery_status != IncidentNotification.DeliveryStatus.SCHEDULED:
                 continue

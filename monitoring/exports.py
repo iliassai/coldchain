@@ -71,7 +71,7 @@ def incident_rows(queryset):
             incident.status,
             incident.started_at.isoformat(),
             incident.resolved_at.isoformat() if incident.resolved_at else "",
-            _optional(incident.trigger_measurement.temperature),
+            incident.trigger_measurement.temperature if incident.trigger_measurement else "",
             incident.resolution_measurement.temperature if incident.resolution_measurement else "",
             incident.threshold_policy.min_temperature,
             incident.threshold_policy.max_temperature,

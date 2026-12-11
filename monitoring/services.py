@@ -42,6 +42,59 @@ def _same_request(measurement, temperature, humidity, measured_at):
     )
 
 
+def _resolve_silence_incident(sensor, measurement, received_time):
+    """Resolve an open silence incident for this sensor with a fresh live reading."""
+    silence_incident = (
+        Incident.objects.select_for_update()
+        .filter(
+            sensor=sensor,
+            kind=Incident.Kind.SENSOR_SILENT,
+            status=Incident.Status.OPEN,
+            is_test=False,
+        )
+        .first()
+    )
+    if silence_incident is None:
+        return None
+
+    recipient_ids = set(
+        IncidentNotification.objects.filter(incident=silence_incident)
+        .values_list("recipient_id", flat=True)
+    )
+    silence_incident.status = Incident.Status.RESOLVED
+    silence_incident.resolved_at = received_time
+    silence_incident.resolution_measurement = measurement
+    silence_incident.save(update_fields=("status", "resolved_at", "resolution_measurement"))
+    IncidentNotification.objects.filter(
+        incident=silence_incident,
+        measurement__isnull=True,
+        delivery_status=IncidentNotification.DeliveryStatus.SCHEDULED,
+    ).update(
+        delivery_status=IncidentNotification.DeliveryStatus.CANCELLED,
+        acknowledgement_status=IncidentNotification.AcknowledgementStatus.CANCELLED,
+    )
+    IncidentNotification.objects.filter(
+        incident=silence_incident,
+        delivery_status=IncidentNotification.DeliveryStatus.SENT,
+        acknowledgement_status=IncidentNotification.AcknowledgementStatus.PENDING,
+        measurement__isnull=True,
+    ).update(acknowledgement_status=IncidentNotification.AcknowledgementStatus.CANCELLED)
+
+    if recipient_ids:
+        # Import locally to avoid a module cycle: the notification service uses
+        # the same incident and measurement models.
+        from .notification_service import create_measurement_notifications
+
+        create_measurement_notifications(
+            incident=silence_incident,
+            measurement=measurement,
+            now=received_time,
+            recipient_ids=recipient_ids,
+            strict_thresholds=True,
+        )
+    return silence_incident
+
+
 def record_measurement(
     *, sensor_id, external_id, temperature, humidity=None, measured_at=None, is_test=False, test_run_id=None
 ):
@@ -96,6 +149,7 @@ def record_measurement(
                 Sensor.objects.filter(pk=sensor.pk).filter(
                     Q(last_seen_at__isnull=True) | Q(last_seen_at__lt=received_time)
                 ).update(last_seen_at=received_time)
+                _resolve_silence_incident(sensor, measurement, received_time)
 
             if latest is None or sample_time > latest.measured_at:
                 out_of_range = temperature < policy.min_temperature or temperature > policy.max_temperature

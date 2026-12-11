@@ -187,6 +187,7 @@ class Measurement(models.Model):
 class Incident(models.Model):
     class Kind(models.TextChoices):
         TEMPERATURE_OUT_OF_RANGE = "TEMPERATURE_OUT_OF_RANGE", "Temperature out of range"
+        SENSOR_SILENT = "SENSOR_SILENT", "Sensor silent"
 
     class Status(models.TextChoices):
         OPEN = "OPEN", "Open"
@@ -200,7 +201,7 @@ class Incident(models.Model):
     started_at = models.DateTimeField()
     resolved_at = models.DateTimeField(null=True, blank=True)
     trigger_measurement = models.ForeignKey(
-        Measurement, on_delete=models.PROTECT, related_name="triggered_incidents"
+        Measurement, null=True, blank=True, on_delete=models.PROTECT, related_name="triggered_incidents"
     )
     resolution_measurement = models.ForeignKey(
         Measurement, null=True, blank=True, on_delete=models.PROTECT, related_name="resolved_incidents"
@@ -215,8 +216,13 @@ class Incident(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=("refrigerator", "kind", "is_test"),
-                condition=Q(status="OPEN"),
-                name="one_open_incident_per_fridge_kind",
+                condition=Q(status="OPEN", kind="TEMPERATURE_OUT_OF_RANGE"),
+                name="one_open_temperature_incident_per_fridge",
+            ),
+            models.UniqueConstraint(
+                fields=("sensor", "kind", "is_test"),
+                condition=Q(status="OPEN", kind="SENSOR_SILENT"),
+                name="one_open_silence_incident_per_sensor",
             ),
             models.CheckConstraint(
                 condition=(Q(status="OPEN", resolved_at__isnull=True, resolution_measurement__isnull=True)

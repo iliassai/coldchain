@@ -86,6 +86,7 @@ class IncidentAdmin(admin.ModelAdmin):
                 sensor = form.cleaned_data["sensor"]
                 open_incident = Incident.objects.filter(
                     refrigerator=sensor.refrigerator,
+                    kind=Incident.Kind.TEMPERATURE_OUT_OF_RANGE,
                     is_test=True,
                     status=Incident.Status.OPEN,
                 ).first()
@@ -122,6 +123,7 @@ class IncidentAdmin(admin.ModelAdmin):
                 else:
                     state = "opened or kept open" if Incident.objects.filter(
                         refrigerator=sensor.refrigerator,
+                        kind=Incident.Kind.TEMPERATURE_OUT_OF_RANGE,
                         is_test=True,
                         status=Incident.Status.OPEN,
                     ).exists() else "resolved or remained in range"

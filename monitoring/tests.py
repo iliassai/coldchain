@@ -29,6 +29,7 @@ from .exports import INCIDENT_HEADER, MEASUREMENT_HEADER
 from .mqtt import MqttConfig, handle_message
 from .notification_service import _notification_text, dispatch_incident_notifications
 from .services import record_measurement
+from .silence import detect_silent_sensors
 
 
 class MonitoringFactoryMixin:
@@ -1476,3 +1477,200 @@ class CsvExportTests(MonitoringFactoryMixin, TestCase):
         rows = self.read_csv(self.client.get("/api/v1/exports/measurements.csv"))
 
         self.assertEqual(rows[1][1], '\'=HYPERLINK("http://example.invalid")')
+
+
+class SilentSensorTests(MonitoringFactoryMixin, TestCase):
+    def setUp(self):
+        self.fridge, self.sensor, self.policy = self.make_sensor()
+        self.now = timezone.now().replace(microsecond=0)
+
+    def make_baseline(self, sensor, *, last_seen_at, temperature=Decimal("4.00"), external_id=None):
+        measurement = Measurement.objects.create(
+            sensor=sensor,
+            threshold_policy=self.policy,
+            external_id=external_id or f"baseline-{uuid.uuid4()}",
+            temperature=temperature,
+            humidity=50,
+            measured_at=last_seen_at,
+        )
+        Sensor.objects.filter(pk=sensor.pk).update(last_seen_at=last_seen_at)
+        return measurement
+
+    def open_silence_incident(self, sensor=None, *, minutes_silent=41):
+        sensor = sensor or self.sensor
+        self.make_baseline(sensor, last_seen_at=self.now - timedelta(minutes=minutes_silent))
+        created = detect_silent_sensors(now=self.now)
+        self.assertEqual(created, 1)
+        return Incident.objects.get(
+            sensor=sensor,
+            kind=Incident.Kind.SENSOR_SILENT,
+            status=Incident.Status.OPEN,
+        )
+
+    def test_no_incident_before_the_timeout(self):
+        self.make_baseline(self.sensor, last_seen_at=self.now - timedelta(minutes=39))
+
+        self.assertEqual(detect_silent_sensors(now=self.now), 0)
+        self.assertFalse(Incident.objects.exists())
+
+    def test_incident_opens_at_timeout_anchored_to_last_seen(self):
+        last_seen = self.now - timedelta(minutes=40)
+        self.make_baseline(self.sensor, last_seen_at=last_seen)
+
+        self.assertEqual(detect_silent_sensors(now=self.now), 1)
+        incident = Incident.objects.get(kind=Incident.Kind.SENSOR_SILENT)
+        self.assertEqual(incident.status, Incident.Status.OPEN)
+        self.assertIsNone(incident.trigger_measurement)
+        self.assertEqual(incident.started_at, last_seen + timedelta(minutes=40))
+        self.assertEqual(incident.threshold_policy, self.policy)
+        self.assertIsNone(incident.resolved_at)
+
+    def test_repeated_scheduler_ticks_do_not_duplicate_the_incident(self):
+        self.make_baseline(self.sensor, last_seen_at=self.now - timedelta(minutes=41))
+
+        self.assertEqual(detect_silent_sensors(now=self.now), 1)
+        self.assertEqual(detect_silent_sensors(now=self.now + timedelta(minutes=1)), 0)
+        self.assertEqual(detect_silent_sensors(now=self.now + timedelta(minutes=2)), 0)
+        self.assertEqual(
+            Incident.objects.filter(kind=Incident.Kind.SENSOR_SILENT).count(), 1
+        )
+
+    def test_each_silent_sensor_in_a_refrigerator_gets_its_own_incident(self):
+        second = Sensor.objects.create(refrigerator=self.fridge, name="DHT22")
+        self.make_baseline(self.sensor, last_seen_at=self.now - timedelta(minutes=41))
+        self.make_baseline(second, last_seen_at=self.now - timedelta(minutes=41))
+
+        self.assertEqual(detect_silent_sensors(now=self.now), 2)
+        self.assertEqual(
+            Incident.objects.filter(kind=Incident.Kind.SENSOR_SILENT, status=Incident.Status.OPEN).count(),
+            2,
+        )
+
+    def test_never_seen_inactive_sensor_and_inactive_refrigerator_are_skipped(self):
+        self.assertEqual(detect_silent_sensors(now=self.now), 0)
+
+        self.make_baseline(self.sensor, last_seen_at=self.now - timedelta(hours=1))
+        self.sensor.is_active = False
+        self.sensor.save(update_fields=("is_active",))
+        self.assertEqual(detect_silent_sensors(now=self.now), 0)
+
+        self.sensor.is_active = True
+        self.sensor.save(update_fields=("is_active",))
+        self.fridge.is_active = False
+        self.fridge.save(update_fields=("is_active",))
+        self.assertEqual(detect_silent_sensors(now=self.now), 0)
+
+    def test_next_live_reading_resolves_and_links_the_measurement(self):
+        incident = self.open_silence_incident()
+
+        recovery, created = record_measurement(
+            sensor_id=self.sensor.pk,
+            external_id="recovery",
+            temperature=4,
+            measured_at=self.now,
+        )
+
+        self.assertTrue(created)
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, Incident.Status.RESOLVED)
+        self.assertEqual(incident.resolution_measurement, recovery)
+        self.assertIsNotNone(incident.resolved_at)
+
+    def test_test_reading_does_not_resolve_live_silence(self):
+        incident = self.open_silence_incident()
+
+        record_measurement(
+            sensor_id=self.sensor.pk,
+            external_id="test-reading",
+            temperature=4,
+            measured_at=self.now,
+            is_test=True,
+            test_run_id=uuid.uuid4(),
+        )
+
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, Incident.Status.OPEN)
+
+    def test_reading_from_another_sensor_does_not_resolve_silence(self):
+        second = Sensor.objects.create(refrigerator=self.fridge, name="DHT22")
+        incident = self.open_silence_incident()
+
+        record_measurement(
+            sensor_id=second.pk,
+            external_id="other-sensor",
+            temperature=4,
+            measured_at=self.now,
+        )
+
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, Incident.Status.OPEN)
+
+    def test_out_of_range_recovery_also_opens_a_temperature_incident(self):
+        incident = self.open_silence_incident()
+
+        record_measurement(
+            sensor_id=self.sensor.pk,
+            external_id="hot-recovery",
+            temperature=9,
+            measured_at=self.now,
+        )
+
+        incident.refresh_from_db()
+        self.assertEqual(incident.status, Incident.Status.RESOLVED)
+        self.assertTrue(
+            Incident.objects.filter(
+                kind=Incident.Kind.TEMPERATURE_OUT_OF_RANGE,
+                status=Incident.Status.OPEN,
+            ).exists()
+        )
+
+    def test_silence_incident_is_serialized_and_exported_without_trigger_reading(self):
+        incident = self.open_silence_incident()
+        admin = get_user_model().objects.create_user(
+            "silence-admin@example.com", "test-password", role="ADMIN"
+        )
+        client = APIClient()
+        client.force_authenticate(user=admin)
+
+        response = client.get("/api/v1/incidents/", {"kind": Incident.Kind.SENSOR_SILENT})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["results"][0]["id"], str(incident.pk))
+        self.assertIsNone(response.data["results"][0]["trigger_measurement"])
+
+        response = client.get("/api/v1/exports/incidents.csv", {"kind": Incident.Kind.SENSOR_SILENT})
+        self.assertEqual(response.status_code, 200)
+        rows = list(
+            csv.reader(io.StringIO(b"".join(response.streaming_content).decode("utf-8")))
+        )
+        self.assertEqual([row[0] for row in rows[1:]], [str(incident.pk)])
+        self.assertEqual(rows[1][7], "")
+
+    def test_silence_incident_uses_the_escalation_ladder_and_reports_recovery(self):
+        recipient = get_user_model().objects.create_user(
+            "silence-level1@example.com", "test-password", role="OPERATOR_1", telegram_chat_id="chat-1"
+        )
+        incident = self.open_silence_incident()
+        sender = Mock()
+
+        result = dispatch_incident_notifications(now=self.now, sender=sender)
+
+        self.assertGreaterEqual(result["sent"], 1)
+        notification = IncidentNotification.objects.get(incident=incident, recipient=recipient)
+        self.assertEqual(notification.escalation_level, 1)
+        self.assertIn("sensor silent", _notification_text(notification).lower())
+        self.assertIn(self.sensor.name, _notification_text(notification))
+
+        record_measurement(
+            sensor_id=self.sensor.pk,
+            external_id="recovered",
+            temperature=4,
+            measured_at=self.now,
+        )
+
+        recovery = IncidentNotification.objects.get(
+            incident=incident,
+            recipient=recipient,
+            trigger_type=IncidentNotification.TriggerType.MEASUREMENT,
+        )
+        self.assertIn("sensor recovered", _notification_text(recovery).lower())
+        self.assertIn(self.sensor.name, _notification_text(recovery))
