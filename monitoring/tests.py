@@ -14,6 +14,8 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from django.test import override_settings
 
+from audit.models import AuditEvent
+
 from .models import (
     Incident,
     IncidentAcknowledgement,
@@ -635,6 +637,10 @@ class IncidentOperatorAPITests(MonitoringFactoryMixin, TestCase):
         self.assertEqual(sum(event["type"] == "acknowledged" for event in events), 2)
         self.assertEqual(sum(event["type"] == "commented" for event in events), 1)
         self.assertEqual(events[0]["type"], "opened")
+        self.assertEqual(AuditEvent.objects.filter(action="incident.acknowledged").count(), 2)
+        comment_event = AuditEvent.objects.get(action="incident.commented")
+        self.assertEqual(comment_event.object_id, str(self.open_incident.pk))
+        self.assertEqual(comment_event.actor, user)
         other_level = self.make_user("operator2@example.com", "OPERATOR_2")
         self.client.force_authenticate(user=other_level)
         shared_timeline = self.client.get(f"/api/v1/incidents/{self.open_incident.pk}/timeline/")

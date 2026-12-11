@@ -15,6 +15,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from audit.services import record_audit_event
+
 from .authentication import SensorCredentialAuthentication
 from .exports import (
     INCIDENT_HEADER,
@@ -306,6 +308,16 @@ class NotificationAcknowledgeView(HumanOperatorAPIView):
                 notification.acknowledgement_status = IncidentNotification.AcknowledgementStatus.ACKNOWLEDGED
                 notification.save(update_fields=("acknowledgement_status",))
                 created = True
+                record_audit_event(
+                    actor=request.user,
+                    action="incident.acknowledged",
+                    object_type="incident",
+                    object_id=notification.incident_id,
+                    metadata={
+                        "notification": str(notification.pk),
+                        "escalation_level": notification.escalation_level,
+                    },
+                )
         if expired:
             return Response({"detail": "The acknowledgement window has expired."}, status=409)
         return Response(
@@ -336,6 +348,16 @@ class NotificationCommentView(HumanOperatorAPIView):
                 notification=notification,
                 author=request.user,
                 body=serializer.validated_data["body"],
+            )
+            record_audit_event(
+                actor=request.user,
+                action="incident.commented",
+                object_type="incident",
+                object_id=notification.incident_id,
+                metadata={
+                    "notification": str(notification.pk),
+                    "comment": str(comment.pk),
+                },
             )
         return Response(IncidentCommentSerializer(comment).data, status=status.HTTP_201_CREATED)
 

@@ -8,27 +8,41 @@ from django.shortcuts import redirect, render
 from django.urls import path, reverse
 from django.utils import timezone
 
+from audit.mixins import AuditedModelAdminMixin
+
 from .forms import TestMeasurementForm
 from .models import Incident, IncidentNotification, Measurement, Refrigerator, Sensor, ThresholdPolicy
 from .services import ThresholdNotConfigured, record_measurement
 
 
 @admin.register(Refrigerator)
-class RefrigeratorAdmin(admin.ModelAdmin):
+class RefrigeratorAdmin(AuditedModelAdminMixin, admin.ModelAdmin):
+    audit_object_type = "refrigerator"
+    audit_metadata_fields = ("name", "location", "is_active")
     list_display = ("name", "location", "is_active", "created_at")
     list_filter = ("is_active",)
     search_fields = ("name", "location")
 
 
 @admin.register(Sensor)
-class SensorAdmin(admin.ModelAdmin):
+class SensorAdmin(AuditedModelAdminMixin, admin.ModelAdmin):
+    audit_object_type = "sensor"
+    audit_metadata_fields = ("refrigerator", "name", "is_active")
     list_display = ("name", "refrigerator", "is_active", "last_seen_at")
     list_filter = ("is_active", "refrigerator")
     search_fields = ("name", "refrigerator__name")
 
 
 @admin.register(ThresholdPolicy)
-class ThresholdPolicyAdmin(admin.ModelAdmin):
+class ThresholdPolicyAdmin(AuditedModelAdminMixin, admin.ModelAdmin):
+    audit_object_type = "threshold_policy"
+    audit_metadata_fields = (
+        "refrigerator",
+        "min_temperature",
+        "max_temperature",
+        "effective_from",
+        "effective_to",
+    )
     list_display = ("refrigerator", "min_temperature", "max_temperature", "effective_from", "effective_to", "created_by")
     list_filter = ("refrigerator",)
     readonly_fields = ("scope_key", "created_at")

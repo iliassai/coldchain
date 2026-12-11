@@ -1,12 +1,17 @@
 from django.contrib import admin
 from django.contrib.auth.admin import UserAdmin as DjangoUserAdmin
 
+from audit.mixins import AuditedModelAdminMixin
+
 from .forms import ColdChainUserChangeForm, ColdChainUserCreationForm
 from .models import User
 
 
 @admin.register(User)
-class UserAdmin(DjangoUserAdmin):
+class UserAdmin(AuditedModelAdminMixin, DjangoUserAdmin):
+    audit_object_type = "user"
+    audit_metadata_fields = ("role", "is_active", "is_staff")
+
     form = ColdChainUserChangeForm
     add_form = ColdChainUserCreationForm
     ordering = ("email",)

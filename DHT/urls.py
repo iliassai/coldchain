@@ -1,4 +1,6 @@
 from django.urls import path
+
+from audit.views import AuditEventListView
 from monitoring.views import (
     CurrentUserView,
     IncidentDetailView,
@@ -44,4 +46,5 @@ urlpatterns = [
         NotificationCommentView.as_view(),
         name="notification-comments",
     ),
+    path("api/v1/audit-events/", AuditEventListView.as_view(), name="audit-event-list"),
 ]

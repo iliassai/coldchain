@@ -45,6 +45,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "accounts.apps.AccountsConfig",
     "monitoring.apps.MonitoringConfig",
+    "audit.apps.AuditConfig",
     "DHT",
     "rest_framework",
 ]

@@ -11,6 +11,8 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from audit.services import record_audit_event
+
 from .models import Incident, Measurement, Refrigerator, Sensor
 
 
@@ -61,7 +63,7 @@ def detect_silent_sensors(*, now=None):
                 if latest is None:
                     continue
 
-                Incident.objects.create(
+                incident = Incident.objects.create(
                     refrigerator=sensor.refrigerator,
                     sensor=sensor,
                     kind=Incident.Kind.SENSOR_SILENT,
@@ -70,6 +72,18 @@ def detect_silent_sensors(*, now=None):
                     trigger_measurement=None,
                     threshold_policy=latest.threshold_policy,
                     is_test=False,
+                )
+                record_audit_event(
+                    action="incident.opened",
+                    object_type="incident",
+                    object_id=incident.pk,
+                    actor_label="system:silent_sensor",
+                    metadata={
+                        "kind": incident.kind,
+                        "refrigerator": str(incident.refrigerator_id),
+                        "sensor": str(incident.sensor_id),
+                        "started_at": incident.started_at.isoformat(),
+                    },
                 )
         except IntegrityError:
             # Another worker won the one-open-silence-incident race.

@@ -1,5 +1,6 @@
 from django.core.management.base import BaseCommand, CommandError
 
+from audit.services import record_audit_event
 from monitoring.models import Sensor, SensorCredential
 
 
@@ -18,5 +19,12 @@ class Command(BaseCommand):
             raise CommandError("Cannot issue a credential for an inactive sensor or refrigerator.")
 
         _, token = SensorCredential.issue(sensor)
+        record_audit_event(
+            action="sensor_credential.issued",
+            object_type="sensor",
+            object_id=sensor.pk,
+            actor_label="system:issue_sensor_credential",
+            metadata={"sensor": str(sensor.pk), "refrigerator": str(sensor.refrigerator_id)},
+        )
         self.stdout.write(token)
         self.stderr.write("Store this credential securely; it cannot be displayed again.")

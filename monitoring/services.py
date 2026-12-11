@@ -6,6 +6,8 @@ from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import APIException, ValidationError
 
+from audit.services import record_audit_event
+
 from .models import Incident, IncidentNotification, Measurement, Refrigerator, Sensor, ThresholdPolicy
 
 
@@ -65,6 +67,17 @@ def _resolve_silence_incident(sensor, measurement, received_time):
     silence_incident.resolved_at = received_time
     silence_incident.resolution_measurement = measurement
     silence_incident.save(update_fields=("status", "resolved_at", "resolution_measurement"))
+    record_audit_event(
+        action="incident.resolved",
+        object_type="incident",
+        object_id=silence_incident.pk,
+        actor_label="system:ingestion",
+        metadata={
+            "kind": silence_incident.kind,
+            "sensor": str(silence_incident.sensor_id),
+            "resolution_measurement": str(measurement.pk),
+        },
+    )
     IncidentNotification.objects.filter(
         incident=silence_incident,
         measurement__isnull=True,
@@ -162,7 +175,7 @@ def record_measurement(
                 ).first()
                 resolution_recipient_ids = None
                 if out_of_range and open_incident is None:
-                    Incident.objects.create(
+                    incident = Incident.objects.create(
                         refrigerator=refrigerator,
                         sensor=sensor,
                         kind=Incident.Kind.TEMPERATURE_OUT_OF_RANGE,
@@ -172,6 +185,19 @@ def record_measurement(
                         threshold_policy=policy,
                         is_test=is_test,
                         test_run_id=test_run_id,
+                    )
+                    record_audit_event(
+                        action="incident.opened",
+                        object_type="incident",
+                        object_id=incident.pk,
+                        actor_label="system:ingestion",
+                        metadata={
+                            "kind": incident.kind,
+                            "refrigerator": str(refrigerator.pk),
+                            "sensor": str(sensor.pk),
+                            "trigger_measurement": str(measurement.pk),
+                            "is_test": is_test,
+                        },
                     )
                 elif not out_of_range and open_incident is not None:
                     # Only inform recipients who were already included in this
@@ -184,6 +210,19 @@ def record_measurement(
                     open_incident.resolved_at = sample_time
                     open_incident.resolution_measurement = measurement
                     open_incident.save(update_fields=("status", "resolved_at", "resolution_measurement"))
+                    record_audit_event(
+                        action="incident.resolved",
+                        object_type="incident",
+                        object_id=open_incident.pk,
+                        actor_label="system:ingestion",
+                        metadata={
+                            "kind": open_incident.kind,
+                            "refrigerator": str(refrigerator.pk),
+                            "sensor": str(sensor.pk),
+                            "resolution_measurement": str(measurement.pk),
+                            "is_test": is_test,
+                        },
+                    )
                     IncidentNotification.objects.filter(
                         incident=open_incident,
                         measurement__isnull=True,
