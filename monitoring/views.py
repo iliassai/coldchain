@@ -23,10 +23,21 @@ from .serializers import (
     IncidentSerializer,
     LegacyMeasurementIngestSerializer,
     LegacyMeasurementResponseSerializer,
+    MeasurementHistorySerializer,
     MeasurementIngestSerializer,
     MeasurementSerializer,
+    RefrigeratorDetailSerializer,
+    RefrigeratorListSerializer,
+    UserSerializer,
 )
-from .models import Incident, IncidentAcknowledgement, IncidentComment, IncidentNotification
+from .models import (
+    Incident,
+    IncidentAcknowledgement,
+    IncidentComment,
+    IncidentNotification,
+    Measurement,
+    Refrigerator,
+)
 from .permissions import IsHumanOperator
 from .services import record_measurement
 
@@ -38,6 +49,12 @@ class NotificationConflict(APIException):
 
 
 class IncidentPagination(PageNumberPagination):
+    page_size = 20
+    page_size_query_param = "page_size"
+    max_page_size = 100
+
+
+class DefaultPagination(PageNumberPagination):
     page_size = 20
     page_size_query_param = "page_size"
     max_page_size = 100
@@ -321,3 +338,61 @@ class LegacyMeasurementIngestView(APIView):
             LegacyMeasurementResponseSerializer(measurement).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
+
+
+class CurrentUserView(APIView):
+    """Identity and role for the signed-in operator.
+
+    BasicAuthentication is listed first so an unauthenticated request receives
+    401 (it supplies the WWW-Authenticate header) instead of the 403 that the
+    session-first HumanOperatorAPIView yields. Sensor principals authenticate
+    but are rejected by IsHumanOperator with 403.
+    """
+
+    authentication_classes = (BasicAuthentication, SessionAuthentication, SensorCredentialAuthentication)
+    permission_classes = (IsAuthenticated, IsHumanOperator)
+
+    def get(self, request):
+        return Response(UserSerializer(request.user).data)
+
+
+class RefrigeratorListView(HumanOperatorAPIView):
+    def get(self, request):
+        queryset = Refrigerator.objects.prefetch_related("sensors").order_by("name")
+        paginator = DefaultPagination()
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        return paginator.get_paginated_response(RefrigeratorListSerializer(page, many=True).data)
+
+
+class RefrigeratorDetailView(HumanOperatorAPIView):
+    def get(self, request, refrigerator_id):
+        refrigerator = get_object_or_404(
+            Refrigerator.objects.prefetch_related("sensors"), pk=refrigerator_id
+        )
+        return Response(RefrigeratorDetailSerializer(refrigerator).data)
+
+
+class RefrigeratorMeasurementHistoryView(HumanOperatorAPIView):
+    def get(self, request, refrigerator_id):
+        refrigerator = get_object_or_404(Refrigerator, pk=refrigerator_id)
+        if not _may_view_history(request.user):
+            raise PermissionDenied("Your role can only view the latest readings.")
+
+        include_test = _include_test_data(request)
+        measured_after = _query_datetime(request, "from")
+        measured_before = _query_datetime(request, "to")
+        if measured_after and measured_before and measured_after > measured_before:
+            raise ValidationError({"from": "Must be earlier than or equal to 'to'."})
+
+        queryset = Measurement.objects.filter(sensor__refrigerator=refrigerator).select_related("sensor")
+        if not include_test:
+            queryset = queryset.filter(is_test=False)
+        if measured_after:
+            queryset = queryset.filter(measured_at__gte=measured_after)
+        if measured_before:
+            queryset = queryset.filter(measured_at__lte=measured_before)
+        queryset = queryset.order_by("measured_at", "received_at")
+
+        paginator = DefaultPagination()
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        return paginator.get_paginated_response(MeasurementHistorySerializer(page, many=True).data)

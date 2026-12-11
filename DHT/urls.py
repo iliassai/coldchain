@@ -1,11 +1,15 @@
 from django.urls import path
 from monitoring.views import (
+    CurrentUserView,
     IncidentDetailView,
     IncidentListView,
     IncidentTimelineView,
     MeasurementIngestView,
     NotificationAcknowledgeView,
     NotificationCommentView,
+    RefrigeratorDetailView,
+    RefrigeratorListView,
+    RefrigeratorMeasurementHistoryView,
 )
 
 from . import api, views
@@ -15,6 +19,14 @@ urlpatterns = [
     path("api/get", api.Dlist, name='json'),
     path("api/post", api.Dhtviews.as_view(), name='json'),
     path("api/v1/ingest/measurements/", MeasurementIngestView.as_view(), name="measurement-ingest"),
+    path("api/v1/users/me/", CurrentUserView.as_view(), name="current-user"),
+    path("api/v1/refrigerators/", RefrigeratorListView.as_view(), name="refrigerator-list"),
+    path("api/v1/refrigerators/<uuid:refrigerator_id>/", RefrigeratorDetailView.as_view(), name="refrigerator-detail"),
+    path(
+        "api/v1/refrigerators/<uuid:refrigerator_id>/measurements/",
+        RefrigeratorMeasurementHistoryView.as_view(),
+        name="refrigerator-measurements",
+    ),
     path("api/v1/incidents/", IncidentListView.as_view(), name="incident-list"),
     path("api/v1/incidents/<uuid:incident_id>/", IncidentDetailView.as_view(), name="incident-detail"),
     path("api/v1/incidents/<uuid:incident_id>/timeline/", IncidentTimelineView.as_view(), name="incident-timeline"),

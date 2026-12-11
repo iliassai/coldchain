@@ -21,12 +21,17 @@ class ThresholdNotConfigured(APIException):
     default_code = "threshold_not_configured"
 
 
-def _effective_policy(sensor, measured_at):
+def effective_threshold_policy(refrigerator_id, at):
+    """Return the policy in force for a refrigerator at ``at``, else the global policy."""
     applicable = ThresholdPolicy.objects.filter(
-        effective_from__lte=measured_at,
-    ).filter(Q(effective_to__isnull=True) | Q(effective_to__gt=measured_at))
-    specific = applicable.filter(refrigerator_id=sensor.refrigerator_id).order_by("-effective_from")
+        effective_from__lte=at,
+    ).filter(Q(effective_to__isnull=True) | Q(effective_to__gt=at))
+    specific = applicable.filter(refrigerator_id=refrigerator_id).order_by("-effective_from")
     return specific.first() or applicable.filter(refrigerator__isnull=True).order_by("-effective_from").first()
+
+
+def _effective_policy(sensor, measured_at):
+    return effective_threshold_policy(sensor.refrigerator_id, measured_at)
 
 
 def _same_request(measurement, temperature, humidity, measured_at):

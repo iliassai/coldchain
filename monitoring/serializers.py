@@ -1,6 +1,18 @@
+from django.contrib.auth import get_user_model
+from django.utils import timezone
 from rest_framework import serializers
 
-from .models import Incident, IncidentAcknowledgement, IncidentComment, IncidentNotification
+from .models import (
+    Incident,
+    IncidentAcknowledgement,
+    IncidentComment,
+    IncidentNotification,
+    Measurement,
+    Refrigerator,
+    Sensor,
+    ThresholdPolicy,
+)
+from .services import effective_threshold_policy
 
 
 class MeasurementIngestSerializer(serializers.Serializer):
@@ -49,6 +61,106 @@ class MeasurementSerializer(serializers.Serializer):
     humidity = serializers.DecimalField(max_digits=5, decimal_places=2, allow_null=True, read_only=True)
     measured_at = serializers.DateTimeField(read_only=True)
     received_at = serializers.DateTimeField(read_only=True)
+
+
+class MeasurementHistorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Measurement
+        fields = (
+            "id",
+            "sensor",
+            "temperature",
+            "humidity",
+            "measured_at",
+            "received_at",
+            "is_test",
+            "test_run_id",
+        )
+        read_only_fields = fields
+
+
+class UserSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = get_user_model()
+        fields = ("id", "email", "full_name", "role", "is_active")
+        read_only_fields = fields
+
+
+class SensorSummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Sensor
+        fields = ("id", "name", "is_active", "last_seen_at")
+        read_only_fields = fields
+
+
+class ThresholdPolicySummarySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ThresholdPolicy
+        fields = (
+            "id",
+            "refrigerator",
+            "min_temperature",
+            "max_temperature",
+            "effective_from",
+        )
+        read_only_fields = fields
+
+
+class LatestReadingSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Measurement
+        fields = ("temperature", "humidity", "measured_at", "received_at")
+        read_only_fields = fields
+
+
+class RefrigeratorListSerializer(serializers.ModelSerializer):
+    sensors = SensorSummarySerializer(many=True, read_only=True)
+    threshold_policy = serializers.SerializerMethodField()
+    latest_reading = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Refrigerator
+        fields = (
+            "id",
+            "name",
+            "location",
+            "is_active",
+            "created_at",
+            "sensors",
+            "threshold_policy",
+            "latest_reading",
+        )
+        read_only_fields = fields
+
+    def get_threshold_policy(self, refrigerator):
+        policy = effective_threshold_policy(refrigerator.pk, timezone.now())
+        return ThresholdPolicySummarySerializer(policy).data if policy else None
+
+    def get_latest_reading(self, refrigerator):
+        latest = (
+            Measurement.objects.filter(sensor__refrigerator=refrigerator, is_test=False)
+            .order_by("-measured_at", "-received_at")
+            .first()
+        )
+        return LatestReadingSerializer(latest).data if latest else None
+
+
+class RefrigeratorDetailSerializer(RefrigeratorListSerializer):
+    sensor_count = serializers.SerializerMethodField()
+    open_incident_count = serializers.SerializerMethodField()
+
+    class Meta(RefrigeratorListSerializer.Meta):
+        fields = RefrigeratorListSerializer.Meta.fields + ("sensor_count", "open_incident_count")
+
+    def get_sensor_count(self, refrigerator):
+        return refrigerator.sensors.count()
+
+    def get_open_incident_count(self, refrigerator):
+        return Incident.objects.filter(
+            refrigerator=refrigerator,
+            status=Incident.Status.OPEN,
+            is_test=False,
+        ).count()
 
 
 class LegacyMeasurementResponseSerializer(serializers.Serializer):

@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 import uuid
 from unittest.mock import Mock
 
@@ -928,3 +929,165 @@ class IncidentNotificationScheduleTests(MonitoringFactoryMixin, TestCase):
             measured_at=self.started_at + timedelta(minutes=5),
         )
         self.assertFalse(IncidentNotification.objects.filter(measurement=stale).exists())
+
+
+class RefrigeratorReadAPITests(MonitoringFactoryMixin, TestCase):
+    def setUp(self):
+        self.fridge, self.sensor, self.policy = self.make_sensor()
+        self.client = APIClient()
+
+    def authenticate(self, role, *, email=None):
+        user = get_user_model().objects.create_user(
+            email or f"{role.lower()}-read@example.com", "test-password", role=role
+        )
+        self.client.force_authenticate(user=user)
+        return user
+
+    def make_measurement(self, sensor, external_id, temperature, measured_at, *, is_test=False, test_run_id=None):
+        return Measurement.objects.create(
+            sensor=sensor,
+            threshold_policy=self.policy,
+            external_id=external_id,
+            temperature=temperature,
+            humidity=50,
+            measured_at=measured_at,
+            is_test=is_test,
+            test_run_id=test_run_id,
+        )
+
+    def test_list_includes_sensors_effective_threshold_and_latest_live_reading(self):
+        second_sensor = Sensor.objects.create(refrigerator=self.fridge, name="DHT22")
+        local_policy = ThresholdPolicy(
+            refrigerator=self.fridge,
+            min_temperature=1,
+            max_temperature=5,
+            effective_from=timezone.now() - timedelta(hours=1),
+        )
+        local_policy.save()
+        base = timezone.now() - timedelta(minutes=30)
+        self.make_measurement(self.sensor, "older", Decimal("3.00"), base)
+        self.make_measurement(second_sensor, "newer", Decimal("4.00"), base + timedelta(minutes=5))
+        self.make_measurement(
+            self.sensor,
+            "test-newest",
+            Decimal("9.00"),
+            base + timedelta(minutes=10),
+            is_test=True,
+            test_run_id=uuid.uuid4(),
+        )
+        inactive = Refrigerator.objects.create(name="Retired room", is_active=False)
+
+        self.authenticate("OPERATOR_1")
+        response = self.client.get("/api/v1/refrigerators/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 2)
+        rows = {row["id"]: row for row in response.data["results"]}
+        row = rows[str(self.fridge.pk)]
+        self.assertEqual({sensor["name"] for sensor in row["sensors"]}, {"DHT11", "DHT22"})
+        self.assertEqual(row["threshold_policy"]["id"], str(local_policy.pk))
+        self.assertEqual(row["threshold_policy"]["min_temperature"], "1.00")
+        self.assertEqual(row["threshold_policy"]["max_temperature"], "5.00")
+        self.assertEqual(row["latest_reading"]["temperature"], "4.00")
+        self.assertFalse(rows[str(inactive.pk)]["is_active"])
+
+    def test_list_returns_null_threshold_and_reading_when_none_exist(self):
+        ThresholdPolicy.objects.all().delete()
+
+        self.authenticate("OPERATOR_1")
+        response = self.client.get("/api/v1/refrigerators/")
+
+        self.assertEqual(response.status_code, 200)
+        row = response.data["results"][0]
+        self.assertIsNone(row["threshold_policy"])
+        self.assertIsNone(row["latest_reading"])
+
+    def test_detail_includes_counts_and_404s_for_unknown_id(self):
+        Sensor.objects.create(refrigerator=self.fridge, name="DHT22")
+        now = timezone.now()
+        trigger = self.make_measurement(self.sensor, "hot", Decimal("9.00"), now)
+        Incident.objects.create(
+            refrigerator=self.fridge,
+            sensor=self.sensor,
+            status=Incident.Status.OPEN,
+            started_at=now,
+            trigger_measurement=trigger,
+            threshold_policy=self.policy,
+        )
+
+        self.authenticate("OPERATOR_1")
+        response = self.client.get(f"/api/v1/refrigerators/{self.fridge.pk}/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["sensor_count"], 2)
+        self.assertEqual(response.data["open_incident_count"], 1)
+        self.assertEqual(self.client.get(f"/api/v1/refrigerators/{uuid.uuid4()}/").status_code, 404)
+
+    def test_history_is_bounded_live_by_default_and_scoped_to_the_refrigerator(self):
+        other_fridge = Refrigerator.objects.create(name="Other room")
+        other_sensor = Sensor.objects.create(refrigerator=other_fridge, name="DHT11")
+        base = (timezone.now() - timedelta(hours=2)).replace(microsecond=0)
+        self.make_measurement(self.sensor, "first", Decimal("4.00"), base + timedelta(minutes=10))
+        self.make_measurement(self.sensor, "second", Decimal("5.00"), base + timedelta(minutes=30))
+        self.make_measurement(self.sensor, "outside", Decimal("6.00"), base + timedelta(hours=2))
+        self.make_measurement(
+            self.sensor,
+            "test",
+            Decimal("7.00"),
+            base + timedelta(minutes=20),
+            is_test=True,
+            test_run_id=uuid.uuid4(),
+        )
+        self.make_measurement(other_sensor, "other-room", Decimal("8.00"), base + timedelta(minutes=15))
+        params = {"from": base.isoformat(), "to": (base + timedelta(hours=1)).isoformat()}
+
+        self.authenticate("ADMIN")
+        response = self.client.get(f"/api/v1/refrigerators/{self.fridge.pk}/measurements/", params)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 2)
+        self.assertEqual([row["temperature"] for row in response.data["results"]], ["4.00", "5.00"])
+        self.assertTrue(all(row["sensor"] == self.sensor.pk for row in response.data["results"]))
+        self.assertFalse(any(row["is_test"] for row in response.data["results"]))
+
+        with_test = self.client.get(
+            f"/api/v1/refrigerators/{self.fridge.pk}/measurements/",
+            {**params, "include_test": "true"},
+        )
+        self.assertEqual(with_test.status_code, 200)
+        self.assertEqual(with_test.data["count"], 3)
+        self.assertTrue(any(row["is_test"] for row in with_test.data["results"]))
+
+    def test_level_one_and_two_can_read_latest_but_not_history(self):
+        for role in ("OPERATOR_1", "OPERATOR_2"):
+            with self.subTest(role=role):
+                self.authenticate(role)
+                self.assertEqual(self.client.get("/api/v1/refrigerators/").status_code, 200)
+                self.assertEqual(
+                    self.client.get(f"/api/v1/refrigerators/{self.fridge.pk}/").status_code, 200
+                )
+                self.assertEqual(
+                    self.client.get(f"/api/v1/refrigerators/{self.fridge.pk}/measurements/").status_code,
+                    403,
+                )
+
+    def test_empty_refrigerator_history_is_an_empty_page(self):
+        empty = Refrigerator.objects.create(name="Empty room")
+
+        self.authenticate("ADMIN")
+        response = self.client.get(f"/api/v1/refrigerators/{empty.pk}/measurements/")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 0)
+        self.assertEqual(response.data["results"], [])
+
+    def test_history_rejects_an_inverted_time_range(self):
+        base = timezone.now()
+
+        self.authenticate("ADMIN")
+        response = self.client.get(
+            f"/api/v1/refrigerators/{self.fridge.pk}/measurements/",
+            {"from": base.isoformat(), "to": (base - timedelta(hours=1)).isoformat()},
+        )
+
+        self.assertEqual(response.status_code, 400)
