@@ -26,9 +26,9 @@ These are settled. Implement them as stated.
 
 ## 2. Current state and next task
 
-The read APIs, MQTT adapter, CSV exports, silent-sensor incidents, audit journal, and N3 business APIs are implemented and committed through `982f9c7`. Do not reimplement those features. The frontend can proceed with mocks, but live integration is blocked on a checked-in API contract and repeatable local smoke data.
+The read APIs, MQTT adapter, CSV exports, silent-sensor incidents, audit journal, N3 business APIs, API contract, and local smoke data are implemented. Do not reimplement those features. The frontend can proceed with mocks, but live integration is blocked on an operator browser authentication flow and the related proxy/CSRF decisions.
 
-**Next task:** document the implemented API with an OpenAPI schema or equivalent contract, then add a safe local seed command and role-by-role smoke-test instructions. Follow with PostgreSQL verification, operational hardening, and hosting selection. See `progress.md` and `frontend-readiness.md` for the gate.
+**Next task:** add liveness/readiness and operational hardening, then verify concurrency against PostgreSQL and choose hosting. See `progress.md` and `frontend-readiness.md` for the gate.
 
 ---
 
@@ -208,12 +208,10 @@ Call the handler directly (no live broker in tests): valid ingestion, unknown UU
 
 ## 6. Next implementation checklist
 
-- Check in OpenAPI or equivalent API contract, including auth, request/response, and error examples.
-- Add a repeatable local seed command with fake accounts for all roles and sample monitoring data; never seed real credentials.
-- Document role-by-role API smoke steps and local frontend proxy/CSRF behavior.
 - Add liveness/readiness endpoints, structured logging, and backup/migration/credential-rotation notes.
 - Verify row locking and database-specific constraints against PostgreSQL.
 - Estimate production scale and choose a VPS/container platform for Django, PostgreSQL, broker, and adapter.
+- Choose and implement an operator browser authentication flow; the API currently has no login/token endpoint.
 - Mock-first frontend work can proceed separately; live integration waits for `frontend-readiness.md` to pass.
 - Do not copy the LED/actuator feature.
 - Do not enable a public/anonymous broker.
@@ -226,8 +224,8 @@ Call the handler directly (no live broker in tests): valid ingestion, unknown UU
 
 ## 7. Suggested commit flow
 
-1. `docs: add API contract and local smoke-test guide`.
-2. `feat: add local smoke data and operational health endpoints` (keep independent implementation tasks separate).
+1. Implement browser authentication as a separate reviewed feature after selecting the session/token approach.
+2. Add liveness/readiness and operational hardening as an independent implementation task.
 3. Record PostgreSQL and hosting decisions/results in the progress and operations docs.
 
 Before pushing, run the merge-gate commands and keep the working tree free of credentials.

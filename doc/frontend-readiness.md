@@ -6,7 +6,7 @@
 
 ## Short answer
 
-The backend now provides authenticated human access, role-filtered incident list/detail/timeline APIs, notification acknowledgement/comment actions, refrigerator list/detail with latest readings and effective thresholds, bounded measurement history, and a stable current-user endpoint. It is **not yet ready for live frontend integration** because the checked-in API contract/examples and seeded role-based smoke-test data are still missing. Mock UI work can start in parallel.
+The backend now provides authenticated human access, role-filtered incident list/detail/timeline APIs, notification acknowledgement/comment actions, refrigerator list/detail with latest readings and effective thresholds, bounded measurement history, and a stable current-user endpoint. The API contract and seeded role-based smoke data are checked in. It is **not yet ready for live frontend integration** because there is no operator login/token endpoint and the browser auth/proxy/CSRF topology remains undecided. Mock UI work can start in parallel.
 
 The frontend can switch from mocks to the real backend once all readiness checks below pass. It does not need to wait for mobile push or notification escalation.
 
@@ -14,7 +14,7 @@ The frontend can switch from mocks to the real backend once all readiness checks
 
 ### 1. Human identity and authorization contract
 
-- A browser login/session flow is implemented and tested. Decide whether the React web app uses Django session + CSRF (recommended for a same-site web app) or a token flow before integration.
+- [ ] A browser login/session flow is implemented and tested. The API currently has no operator login/token endpoint; HTTP Basic works for local smoke tests, and existing Django session cookies require CSRF on writes.
 - [x] `GET /api/v1/users/me/` returns a stable user ID, role, and the fields the UI needs.
 - [x] Role permissions are enforced server-side and documented. Level 1/2 cannot gain level 3 history/export capabilities through direct API calls.
 - [ ] CORS/CSRF and local-development proxy behavior are documented for the chosen deployment topology.
@@ -32,8 +32,8 @@ The endpoint names should follow `backend-architecture.md` unless a reviewed API
 ### 3. Contract and developer experience
 
 - [x] API remains under `/api/v1/`; errors, timestamps, pagination, and filtering behavior are consistent across endpoints.
-- [ ] An OpenAPI schema or equivalent checked-in API contract includes request/response examples for login, current user, monitoring, incidents, acknowledgement, and comments.
-- [ ] Local setup provides a fresh database, seeded refrigerator/sensor/threshold, and test accounts for every role without real credentials.
+- [x] An OpenAPI schema or equivalent checked-in API contract includes request/response examples for the implemented current-user, monitoring, incidents, acknowledgement, and comment endpoints. A login endpoint is not currently implemented.
+- [x] Local setup provides a fresh database, seeded refrigerator/sensor/threshold, and fake test accounts for every role without real credentials.
 - [x] Backend API tests cover happy paths and permission failures.
 - [ ] The frontend can run against the local API through a documented Vite proxy or same-origin dev setup.
 
@@ -45,6 +45,6 @@ First frontend integration slice after readiness: sign in, show current operator
 
 ## Current gate status
 
-**NOT READY for live API integration, but close.** Incident lifecycle, role permissions, notification actions, current user, refrigerator/latest readings, measurement history, CSV exports, audit, silent sensors, and N3 management APIs are implemented. Remaining gate items: the checked-in API schema/examples, seeded smoke-test data, and the documented CORS/CSRF/proxy topology.
+**NOT READY for live API integration.** The API contract and seeded smoke data are checked in. Remaining gate items: choose and implement a browser authentication flow, document the selected CORS/CSRF/proxy topology, and provide a frontend API client compatible with it. There is no operator login/token endpoint today.
 
 Mock-first frontend work **may start now** using typed fixtures. Use [`frontend-kickstart.md`](frontend-kickstart.md) for the CDC summary, screens, API shapes, and mock data. The mock implementation must stay behind the `ApiClient` interface so live integration is a swap, not a rewrite.

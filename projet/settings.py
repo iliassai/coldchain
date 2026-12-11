@@ -25,6 +25,7 @@ SECRET_KEY = os.environ.get(
     "dev-only-insecure-key-change-me",
 )
 DEBUG = os.environ.get("DJANGO_DEBUG", "false").strip().lower() == "true"
+ALLOW_DEMO_SEED = os.environ.get("COLDCHAIN_ALLOW_DEMO_SEED", "false").strip().lower() == "true"
 
 ALLOWED_HOSTS = [
     host.strip()

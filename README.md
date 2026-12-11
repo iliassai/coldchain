@@ -23,13 +23,14 @@ DHT11 → ESP8266/NodeMCU → Wi-Fi → broker MQTT → adaptateur → API Djang
 - `doc/cahier-des-charges-coldchain-v1.md` — cahier des charges détaillé (v1.3).
 - `doc/cdc-coldchain-version-courte.md` / `.pdf` — version courte destinée à l'encadrant.
 - `doc/progress.md` — état vérifié et prochaines tâches backend.
-- `doc/next-session-backend.md` — passation pour la prochaine session de code Python (API de lecture en premier).
+- `doc/next-session-backend.md` — passation pour l'authentification du navigateur, la vérification PostgreSQL et l'exploitation.
+- `doc/api/openapi.yaml` / `doc/api/smoke-test.md` — contrat API, données locales de démonstration et vérification par rôle.
 - `doc/frontend-kickstart.md` — démarrage du frontend React/mock (CDC expliqué, écrans, formes d'API, fixtures).
 - `doc/security-policy.md` — modèle de confiance MQTT et risques acceptés.
 - `doc/backend-architecture.md`, `doc/backend-implementation-plan.md` — architecture et plan backend.
 - `doc/frontend-readiness.md`, `doc/frontend-implementation-plan.md` — portée frontend.
 
-Le backend V1 est complété : API de lecture, adaptateur MQTT, exports CSV, audit append-only, incidents de capteur muet et permissions métier N3. Il reste le contrat OpenAPI et les jeux de données de smoke-test, la vérification PostgreSQL et le choix de l'hébergement. Le frontend peut démarrer en parallèle avec des données simulées, puis basculer sur l'API réelle.
+Le backend V1 est complété : API de lecture, adaptateur MQTT, exports CSV, audit append-only, incidents de capteur muet et permissions métier N3. Le contrat OpenAPI et les données locales de smoke-test sont disponibles. Il reste la vérification PostgreSQL, le durcissement opérationnel, le choix de l'hébergement et la décision sur l'authentification du navigateur. Le frontend peut démarrer avec des données simulées; l'API ne fournit pas encore de route de connexion opérateur.
 
 ## Prérequis sous Linux
 

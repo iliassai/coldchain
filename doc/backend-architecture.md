@@ -358,9 +358,9 @@ ESP8266/sensor --HTTPS (compat/simulator)----------------> ingestion service
 
 ## 10. Implementation status and next work
 
-The V1 read APIs, audit and N3 permissions, silent-sensor incidents, MQTT ingestion adapter, and filtered CSV exports are implemented. The next work is:
+The V1 read APIs, audit and N3 permissions, silent-sensor incidents, MQTT ingestion adapter, filtered CSV exports, API contract, and local seed/smoke guide are implemented. The next work is:
 
-1. Check in an OpenAPI schema or equivalent contract with authentication, request/response, and error examples; add repeatable seeded local data and role-by-role smoke-test steps.
+1. Choose and implement an operator browser authentication flow; no API login/token endpoint currently exists.
 2. Document the local frontend proxy and CORS/CSRF behavior for the selected web authentication topology.
 3. Add liveness/readiness endpoints, structured logging, and operational notes for backups, migrations, and credential rotation.
 4. Verify concurrency-sensitive behavior and database-specific constraints against PostgreSQL; check worker/provider recovery behavior.

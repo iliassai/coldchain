@@ -64,7 +64,7 @@ This snapshot records the backend implementation and the local sensor flow. The 
 - **PythonAnywhere is ruled out.** The Django app, PostgreSQL, MQTT broker, and long-running adapter need a VPS or container host; the concrete platform and sizing remain open.
 - The MQTT reference material is committed under `temp/` with Wi-Fi credentials replaced by placeholders; `temp/secrets.h` is ignored.
 
-The read APIs, MQTT adapter, CSV exports, silent-sensor incidents, audit journal, and N3 business APIs are now complete. The next session focuses on the OpenAPI/smoke-test contract, PostgreSQL verification, and hosting. See [next-session-backend.md](next-session-backend.md) for the handoff and [frontend-kickstart.md](frontend-kickstart.md) for the mock-first React plan.
+The read APIs, MQTT adapter, CSV exports, silent-sensor incidents, audit journal, N3 business APIs, OpenAPI contract, and local seed/smoke workflow are now complete. Next: browser authentication decision, operational hardening, PostgreSQL verification, and hosting. See [next-session-backend.md](next-session-backend.md) for the handoff and [frontend-kickstart.md](frontend-kickstart.md) for the mock-first React plan.
 
 ## Backend completion milestone (11 December 2026)
 
@@ -80,11 +80,12 @@ The V1 backend roadmap is implemented on `feat/cold-chain-backend-v1`:
 
 ### Remaining before production
 
-1. Check in an OpenAPI schema or equivalent API contract with request/response and error examples.
-2. Add repeatable seeded local data and role-by-role API smoke-test steps.
-3. Add liveness/readiness endpoints, structured logging, and operational notes for backups, migrations, and credential rotation.
-4. Run PostgreSQL integration tests for row locking and database-specific constraints; SQLite does not validate PostgreSQL concurrency behavior.
-5. Select and document the VPS/container platform for Django, PostgreSQL, the MQTT broker, and the adapter. PythonAnywhere is ruled out.
-6. Build the React frontend; mock work can start in parallel, live integration waits for the API contract.
+1. Add liveness/readiness endpoints, structured logging, and operational notes for backups, migrations, and credential rotation.
+2. Run PostgreSQL integration tests for row locking and database-specific constraints; SQLite does not validate PostgreSQL concurrency behavior.
+3. Select and document the VPS/container platform for Django, PostgreSQL, the MQTT broker, and the adapter. PythonAnywhere is ruled out.
+4. Choose and implement an operator browser authentication flow; the API currently has no login/token endpoint. Then finish the CORS/CSRF/proxy topology for live frontend integration.
+5. Build the React frontend; mock work can continue in parallel.
+
+The OpenAPI contract is [`api/openapi.yaml`](api/openapi.yaml); local demo fixtures and role-by-role checks are in [`api/smoke-test.md`](api/smoke-test.md). `python manage.py seed_demo_data` requires `DJANGO_DEBUG=true`, the explicit `COLDCHAIN_ALLOW_DEMO_SEED=true` opt-in, and SQLite; it creates only fake data.
 
 Confirmed scope decisions: CSV exports are included for level 3/admin; each sensor gets its own silence incident after 40 minutes and the incident resolves on that sensor's next valid reading; level 3 has all business permissions (history, exports, device management, threshold editing) by default while account/role management stays admin-only; admins cannot manually close incidents; humidity is stored for history/charts/CSV without incident generation; legacy `Dht11` data will not be imported; data is retained indefinitely without automatic deletion; admins provision accounts through Django admin; Telegram is the V1 channel and native mobile push is V2; the MQTT transport uses a private authenticated broker with a shared V1 device account. PythonAnywhere is ruled out; Django, PostgreSQL, the broker, and the adapter need a VPS/container host that is still to be selected. Production scale still needs an estimate before capacity planning. The full decision register is in [backend-architecture.md](backend-architecture.md#11-decisions-and-confirmed-scope).

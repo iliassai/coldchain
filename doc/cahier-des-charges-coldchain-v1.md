@@ -582,7 +582,7 @@ L'ingestion HTTP exige un credential capteur et une clé d'idempotence. Le capte
 | Lot | Contenu | Statut proposé |
 |---|---|---|
 | **Lot 1 — Socle métier** | Modèle de données, ingestion authentifiée et idempotente, seuils, incidents de température, notifications Telegram, accusés et commentaires, chronologie. | Réalisé dans le prototype actuel |
-| **Lot 2 — Complétude backend** | API de lecture des réfrigérateurs et mesures, exports CSV, audit générique, incidents de capteur muet, capacités de gestion N3, adaptateur MQTT, contrat OpenAPI. | Réalisé, sauf dashboard summary (si requis) et contrat OpenAPI |
+| **Lot 2 — Complétude backend** | API de lecture des réfrigérateurs et mesures, exports CSV, audit générique, incidents de capteur muet, capacités de gestion N3, adaptateur MQTT, contrat OpenAPI. | Réalisé, sauf dashboard summary (si requis) |
 | **Lot 3 — Frontend web** | Interface React, dashboard, historique avec plage de dates, incidents, accusés et commentaires, gestion des rôles à l'affichage. | À planifier après le lot 2 |
 | **Lot 4 — Intégration et démonstration** | Intégration capteur réel, tests de bout en bout, déploiement, documentation, scénario de démonstration. | À planifier |
 | **Lot 5 — Évolutions** | Notification mobile native, analytique avancée, optimisation et industrialisation. | V2 |
@@ -692,7 +692,7 @@ Cette section est indicative : elle permet de situer le prototype actuel par rap
 | Audit générique append-only | Implémenté | Événements immuables pour les changements de seuils, équipements, comptes/rôles, accusés/commentaires, credentials et transitions d'incident ; API réservée à l'administrateur. |
 | Incident de capteur muet | Implémenté | Un incident `SENSOR_SILENT` par capteur après 40 min, résolu à la prochaine mesure valide. |
 | Capacités de gestion N3 | Implémenté | Création/modification des réfrigérateurs et capteurs, création des seuils globaux et par réfrigérateur ; pas de gestion des comptes. |
-| Contrat OpenAPI et endpoint utilisateur courant | Partiel | `GET /api/v1/users/me/` est implémenté ; le schéma OpenAPI et les jeux de données de smoke-test restent à ajouter. |
+| Contrat OpenAPI et endpoint utilisateur courant | Implémenté | `GET /api/v1/users/me/`, le schéma (`doc/api/openapi.yaml`) et les données/étapes de smoke-test (`doc/api/smoke-test.md`) sont disponibles ; aucun endpoint de connexion opérateur n'est encore fourni. |
 | Notification mobile native | V2 | Hors périmètre backend actuel. |
 | Vérification PostgreSQL et déploiement | Planifié | Les tests actuels tournent sur SQLite ; les accès concurrents doivent être vérifiés sur PostgreSQL. L'hébergement cible reste à choisir hors PythonAnywhere. |
 

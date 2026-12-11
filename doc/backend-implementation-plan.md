@@ -1,9 +1,9 @@
 # Backend implementation plan
 
-**Status:** V1 backend features implemented (read APIs, MQTT adapter, CSV exports, audit journal, silent sensors, N3 business APIs); remaining work is the API contract, PostgreSQL verification, operational hardening, and hosting
+**Status:** V1 backend features implemented (read APIs, MQTT adapter, CSV exports, audit journal, silent sensors, N3 business APIs, API contract, local seed/smoke workflow); remaining work is browser authentication, PostgreSQL verification, operational hardening, and hosting
 **Architecture reference:** [Backend architecture](backend-architecture.md)
 
-This plan turns the backend proposal into staged, reviewable work. The implementation branch has completed the V1 backend feature set; see [progress checkpoint](progress.md) for verified state and the remaining contract/operations work.
+This plan turns the backend proposal into staged, reviewable work. The implementation branch has completed the V1 backend feature set and contract/smoke milestone; see [progress checkpoint](progress.md) for verified state and remaining operations work.
 
 ## Branch
 
@@ -90,8 +90,9 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 ### 6. Backend integration contract
 
 - [x] Add a stable current-user endpoint and document the supported human authentication flow for API consumers.
-- [ ] Check in an OpenAPI schema or equivalent API contract with request/response and error examples.
-- [ ] Document seeded local backend data and role-based API smoke-test steps.
+- [x] Check in an OpenAPI schema or equivalent API contract with request/response and error examples (`doc/api/openapi.yaml`).
+- [x] Add guarded local demo data and role-based API smoke-test steps (`seed_demo_data`, `doc/api/smoke-test.md`).
+- [ ] Choose and implement an operator browser authentication flow; the API currently has no login/token endpoint.
 
 ### 7. Silent sensor detection and operational readiness
 

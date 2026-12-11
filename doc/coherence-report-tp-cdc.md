@@ -1,8 +1,8 @@
 # Coherence report — Cold Chain Monitoring
 
-**Date:** 10 December 2026  
+**Date:** 11 December 2026 (implementation status refreshed after the backend milestone)
 **Scope reviewed:** professor's CDC PDF, HTTP TP in `temp/pythonProject`, MQTT TP in `temp/IOT_MQTT`, MQTT ESP sketch `temp/esp8266_dht_led.ino`, current repository docs, current Django code, firmware, and test suite.  
-**Verdict:** The core business logic of both TPs is compatible with our target vision, but each TP is a simplified pedagogical subset. Our current implementation correctly extends the HTTP TP and deliberately replaces its shortcuts with the rules of the professor's CDC. The new MQTT TP is a **transport variation, not a business-rule change**: it is now the required V1 sensor transport, using the topic UUID as sensor identity, but it must still reuse the same authenticated, idempotent ingestion service. Full CDC coverage is **partial**: the backend core is strong and verified, while the read/dashboard/export/audit/silent-sensor/frontend layers are still missing or planned.
+**Verdict:** The core business logic of both TPs is compatible with our target vision, but each TP is a simplified pedagogical subset. Our implementation extends the HTTP TP and replaces its shortcuts with the professor's CDC rules. MQTT is the required V1 sensor transport, using the topic UUID as sensor identity through the shared idempotent ingestion service. Backend monitoring, exports, audit, silent-sensor handling, N3 management, API contract, and local smoke data are implemented. Full CDC coverage remains partial because browser authentication, frontend, PostgreSQL verification, and deployment operations are pending.
 
 ---
 
@@ -47,7 +47,7 @@ Our current project does not blindly copy these shortcuts. It implements the tar
 
 The newly added **MQTT TP does not change this judgement**. It keeps the same two-field measurement (`temperature`, `humidity`) and adds a broker, a Django subscriber, and an LED actuator. Those are transport and demonstration concerns. The Cold Chain business rules — sensor identity, calibration of the reading to a refrigerator, thresholds, incidents, escalation, ACK, audit — must still be applied by the server. MQTT is now the **required V1 sensor transport**, but it must remain a thin adapter in front of the existing ingestion service; it must not become a second, weaker data path. The topic UUID is accepted as the sensor identifier, validated server-side, while the broker account provides transport authentication.
 
-The main remaining gap is **not business-logic contradiction**; it is **unfinished coverage** of the full CDC: dashboard/history, CSV, generic audit, silent-sensor incident, N3 management capabilities, API contract, frontend, and production hardening.
+The main remaining gap is **not business-logic contradiction**; it is **unfinished coverage** of the full CDC: frontend/browser authentication and production hardening.
 
 ---
 
@@ -206,12 +206,12 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 - **Security:** human auth and RBAC are implemented; HTTPS/TLS deployment, broker authentication, and rate limiting are still operational tasks.
 - **Reliability:** SQLite tests pass; PostgreSQL concurrency verification is pending.
 - **MQTT operations:** the adapter and topic contract are implemented, but the private broker configuration, TLS profile, and long-running deployment remain to be provisioned.
-- **API contract:** the endpoints exist and are tested, but the OpenAPI schema/examples and seeded role-based smoke-test data are not checked in yet.
+- **API contract:** checked in at `doc/api/openapi.yaml`; fake local seed data and role-by-role smoke steps are in `doc/api/smoke-test.md`. There is no browser login/token endpoint.
 
 ### 5.3 Not implemented / planned
 
 - Dashboard summary API (only if the frontend needs a dedicated aggregate endpoint).
-- OpenAPI schema and seeded role-based smoke-test data.
+- Operator browser login/authentication flow.
 - React web frontend and date-range dashboard.
 - Mobile push notifications (V2).
 - Health/readiness endpoints and production observability.
@@ -225,9 +225,8 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 ### P0 — required for CDC compliance
 
 1. Frontend web dashboard and date-range history UI (backend read APIs are ready).
-2. Checked-in OpenAPI contract/examples and seeded role-based smoke-test data.
-3. Private authenticated MQTT broker/TLS configuration and the long-running adapter deployment.
-4. HTTPS/TLS deployment and secrets management.
+2. Private authenticated MQTT broker/TLS configuration and long-running adapter deployment.
+3. HTTPS/TLS deployment and secrets management.
 
 The backend items previously in this list — read APIs, CSV exports, audit events, silent-sensor incidents, current-user endpoint, N3 management, and the MQTT adapter — are implemented.
 

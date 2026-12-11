@@ -338,14 +338,9 @@ A `mockClient` returns fixtures with simulated latency; a `realClient` fetches `
 
 ## 8. Auth approach
 
-Recommended for a same-site web app: **Django session + CSRF**.
+The API currently has no operator login/token endpoint. It accepts HTTP Basic and existing Django sessions; unsafe session-authenticated writes require the CSRF token. Django admin login is not available to ordinary operator accounts. Keep mock login for the mock phase and do not build live authentication until the backend flow is selected and implemented.
 
-- Sign-in posts to the Django session login endpoint and sends the CSRF token.
-- The real client reads the CSRF cookie and includes `X-CSRFToken` on writes.
-- `GET /api/v1/users/me/` hydrates the app.
-- Mock mode can fake the sign-in and skip CSRF entirely.
-
-Until the backend login endpoint exists, keep the mock login in place. Do not invent token flows.
+A same-origin Vite proxy can forward `/api/` to Django and avoid CORS during local development, but it does not supply authentication. For a session flow, the real client must send `X-CSRFToken` on writes. Do not put demo Basic credentials in frontend source or invent a token flow.
 
 ---
 
