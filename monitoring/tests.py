@@ -1680,3 +1680,225 @@ class SilentSensorTests(MonitoringFactoryMixin, TestCase):
         )
         self.assertIn("sensor recovered", _notification_text(recovery).lower())
         self.assertIn(self.sensor.name, _notification_text(recovery))
+
+
+class BusinessManagementAPITests(MonitoringFactoryMixin, TestCase):
+    def setUp(self):
+        self.fridge, self.sensor, self.global_policy = self.make_sensor()
+        self.client = APIClient()
+        self.user_counter = 0
+
+    def authenticate(self, role):
+        self.user_counter += 1
+        user = get_user_model().objects.create_user(
+            f"{role.lower()}-business-{self.user_counter}@example.com",
+            "test-password",
+            role=role,
+        )
+        self.client.force_authenticate(user=user)
+        return user
+
+    def test_business_writes_are_limited_to_level_three_and_admin(self):
+        for role in ("OPERATOR_1", "OPERATOR_2"):
+            with self.subTest(role=role):
+                self.authenticate(role)
+                self.assertEqual(
+                    self.client.post(
+                        "/api/v1/refrigerators/", {"name": f"{role} room"}, format="json"
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    self.client.patch(
+                        f"/api/v1/refrigerators/{self.fridge.pk}/",
+                        {"location": "Annex"},
+                        format="json",
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    self.client.post(
+                        f"/api/v1/refrigerators/{self.fridge.pk}/sensors/",
+                        {"name": f"{role}-sensor"},
+                        format="json",
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    self.client.patch(
+                        f"/api/v1/sensors/{self.sensor.pk}/",
+                        {"name": "Renamed"},
+                        format="json",
+                    ).status_code,
+                    403,
+                )
+                self.assertEqual(
+                    self.client.post(
+                        f"/api/v1/refrigerators/{self.fridge.pk}/threshold-policies/",
+                        {"min_temperature": "1.00", "max_temperature": "9.00"},
+                        format="json",
+                    ).status_code,
+                    403,
+                )
+                self.client.force_authenticate(user=None)
+
+        for role in ("OPERATOR_3", "ADMIN"):
+            with self.subTest(role=role):
+                self.authenticate(role)
+                fridge_response = self.client.post(
+                    "/api/v1/refrigerators/", {"name": f"{role} room"}, format="json"
+                )
+                self.assertEqual(fridge_response.status_code, 201)
+                fridge_id = fridge_response.data["id"]
+                self.assertEqual(
+                    self.client.patch(
+                        f"/api/v1/refrigerators/{fridge_id}/",
+                        {"location": "Annex"},
+                        format="json",
+                    ).status_code,
+                    200,
+                )
+                sensor_response = self.client.post(
+                    f"/api/v1/refrigerators/{fridge_id}/sensors/",
+                    {"name": f"{role}-DHT22"},
+                    format="json",
+                )
+                self.assertEqual(sensor_response.status_code, 201)
+                self.assertEqual(
+                    self.client.patch(
+                        f"/api/v1/sensors/{sensor_response.data['id']}/",
+                        {"name": f"{role}-DHT22-renamed"},
+                        format="json",
+                    ).status_code,
+                    200,
+                )
+                policy_response = self.client.post(
+                    f"/api/v1/refrigerators/{fridge_id}/threshold-policies/",
+                    {"min_temperature": "1.00", "max_temperature": "9.00"},
+                    format="json",
+                )
+                self.assertEqual(policy_response.status_code, 201)
+                self.assertEqual(policy_response.data["min_temperature"], "1.00")
+                self.client.force_authenticate(user=None)
+
+    def test_n3_writes_are_audited_and_visible_in_refrigerator_detail(self):
+        user = self.authenticate("OPERATOR_3")
+
+        fridge_response = self.client.post(
+            "/api/v1/refrigerators/",
+            {"name": "N3 room", "location": "North"},
+            format="json",
+        )
+        self.assertEqual(fridge_response.status_code, 201)
+        fridge_id = fridge_response.data["id"]
+
+        sensor_response = self.client.post(
+            f"/api/v1/refrigerators/{fridge_id}/sensors/",
+            {"name": "DHT22"},
+            format="json",
+        )
+        self.assertEqual(sensor_response.status_code, 201)
+
+        policy_response = self.client.post(
+            f"/api/v1/refrigerators/{fridge_id}/threshold-policies/",
+            {"min_temperature": "1.00", "max_temperature": "9.00"},
+            format="json",
+        )
+        self.assertEqual(policy_response.status_code, 201)
+
+        detail = self.client.get(f"/api/v1/refrigerators/{fridge_id}/")
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.data["threshold_policy"]["id"], policy_response.data["id"])
+        self.assertEqual(detail.data["threshold_policy"]["min_temperature"], "1.00")
+
+        refrigerator_event = AuditEvent.objects.get(
+            action="refrigerator.created", object_id=fridge_id
+        )
+        self.assertEqual(refrigerator_event.actor, user)
+        sensor_event = AuditEvent.objects.get(
+            action="sensor.created", object_id=sensor_response.data["id"]
+        )
+        self.assertEqual(sensor_event.actor, user)
+        policy_event = AuditEvent.objects.get(
+            action="threshold_policy.created", object_id=policy_response.data["id"]
+        )
+        self.assertEqual(policy_event.actor, user)
+        self.assertEqual(policy_event.metadata["scope"], f"refrigerator:{fridge_id}")
+
+    def test_editing_a_threshold_closes_the_previous_policy(self):
+        self.authenticate("OPERATOR_3")
+        url = f"/api/v1/refrigerators/{self.fridge.pk}/threshold-policies/"
+
+        first = self.client.post(
+            url, {"min_temperature": "2.00", "max_temperature": "8.00"}, format="json"
+        )
+        second = self.client.post(
+            url, {"min_temperature": "3.00", "max_temperature": "7.00"}, format="json"
+        )
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(second.status_code, 201)
+        first_policy = ThresholdPolicy.objects.get(pk=first.data["id"])
+        second_policy = ThresholdPolicy.objects.get(pk=second.data["id"])
+        self.assertEqual(first_policy.effective_to, second_policy.effective_from)
+        self.assertIsNone(second_policy.effective_to)
+
+        detail = self.client.get(f"/api/v1/refrigerators/{self.fridge.pk}/")
+        self.assertEqual(detail.data["threshold_policy"]["id"], str(second_policy.pk))
+        self.assertEqual(detail.data["threshold_policy"]["min_temperature"], "3.00")
+
+    def test_global_threshold_policy_can_be_replaced(self):
+        self.authenticate("ADMIN")
+
+        response = self.client.post(
+            "/api/v1/threshold-policies/",
+            {"min_temperature": "1.00", "max_temperature": "9.00"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(response.data["refrigerator"])
+        self.assertEqual(response.data["min_temperature"], "1.00")
+        self.assertEqual(response.data["effective_to"], None)
+        replaced = ThresholdPolicy.objects.get(pk=self.global_policy.pk)
+        self.assertEqual(
+            replaced.effective_to.isoformat().replace("+00:00", "Z"),
+            response.data["effective_from"],
+        )
+
+    def test_validation_and_missing_objects_are_reported(self):
+        self.authenticate("OPERATOR_3")
+
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/refrigerators/{self.fridge.pk}/threshold-policies/",
+                {"min_temperature": "8.00", "max_temperature": "8.00"},
+                format="json",
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/refrigerators/{self.fridge.pk}/sensors/",
+                {"name": "DHT11"},
+                format="json",
+            ).status_code,
+            400,
+        )
+        unknown = uuid.uuid4()
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/refrigerators/{unknown}/sensors/",
+                {"name": "DHT22"},
+                format="json",
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.post(
+                f"/api/v1/refrigerators/{unknown}/threshold-policies/",
+                {"min_temperature": "1.00", "max_temperature": "9.00"},
+                format="json",
+            ).status_code,
+            404,
+        )

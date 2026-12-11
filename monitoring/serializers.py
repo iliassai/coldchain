@@ -136,6 +136,65 @@ class ThresholdPolicySummarySerializer(serializers.ModelSerializer):
         read_only_fields = fields
 
 
+class ThresholdPolicySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ThresholdPolicy
+        fields = (
+            "id",
+            "refrigerator",
+            "min_temperature",
+            "max_temperature",
+            "effective_from",
+            "effective_to",
+            "created_by",
+            "created_at",
+        )
+        read_only_fields = fields
+
+
+class ThresholdPolicyWriteSerializer(serializers.Serializer):
+    min_temperature = serializers.DecimalField(max_digits=6, decimal_places=2)
+    max_temperature = serializers.DecimalField(max_digits=6, decimal_places=2)
+    effective_from = serializers.DateTimeField(required=False)
+
+    def validate(self, attrs):
+        if attrs["min_temperature"] >= attrs["max_temperature"]:
+            raise serializers.ValidationError(
+                {"max_temperature": "Must be greater than min_temperature."}
+            )
+        return attrs
+
+
+class RefrigeratorWriteSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Refrigerator
+        fields = ("name", "location", "is_active")
+        extra_kwargs = {
+            "location": {"required": False},
+            "is_active": {"required": False},
+        }
+
+
+class SensorWriteSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Sensor
+        fields = ("name", "is_active")
+        extra_kwargs = {"is_active": {"required": False}}
+
+    def validate_name(self, value):
+        refrigerator = self.instance.refrigerator if self.instance else self.context.get("refrigerator")
+        if refrigerator is None:
+            return value
+        queryset = Sensor.objects.filter(refrigerator=refrigerator, name=value)
+        if self.instance is not None:
+            queryset = queryset.exclude(pk=self.instance.pk)
+        if queryset.exists():
+            raise serializers.ValidationError(
+                "A sensor with this name already exists in this refrigerator."
+            )
+        return value
+
+
 class LatestReadingSerializer(serializers.ModelSerializer):
     class Meta:
         model = Measurement

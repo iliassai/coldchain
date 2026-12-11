@@ -39,6 +39,11 @@ from .serializers import (
     MeasurementSerializer,
     RefrigeratorDetailSerializer,
     RefrigeratorListSerializer,
+    RefrigeratorWriteSerializer,
+    SensorSummarySerializer,
+    SensorWriteSerializer,
+    ThresholdPolicySerializer,
+    ThresholdPolicyWriteSerializer,
     UserSerializer,
 )
 from .models import (
@@ -48,9 +53,10 @@ from .models import (
     IncidentNotification,
     Measurement,
     Refrigerator,
+    Sensor,
 )
 from .permissions import IsHumanOperator
-from .services import record_measurement
+from .services import record_measurement, replace_threshold_policy
 
 
 class NotificationConflict(APIException):
@@ -77,6 +83,10 @@ class HumanOperatorAPIView(APIView):
 
 
 def _may_view_history(user):
+    return user.role in ("ADMIN", "OPERATOR_3")
+
+
+def _may_manage_business(user):
     return user.role in ("ADMIN", "OPERATOR_3")
 
 
@@ -434,6 +444,28 @@ class RefrigeratorListView(HumanOperatorAPIView):
         page = paginator.paginate_queryset(queryset, request, view=self)
         return paginator.get_paginated_response(RefrigeratorListSerializer(page, many=True).data)
 
+    def post(self, request):
+        if not _may_manage_business(request.user):
+            raise PermissionDenied("Your role cannot create refrigerators.")
+        serializer = RefrigeratorWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            refrigerator = serializer.save()
+            record_audit_event(
+                actor=request.user,
+                action="refrigerator.created",
+                object_type="refrigerator",
+                object_id=refrigerator.pk,
+                metadata={
+                    "name": refrigerator.name,
+                    "location": refrigerator.location,
+                    "is_active": refrigerator.is_active,
+                },
+            )
+        return Response(
+            RefrigeratorDetailSerializer(refrigerator).data, status=status.HTTP_201_CREATED
+        )
+
 
 class RefrigeratorDetailView(HumanOperatorAPIView):
     def get(self, request, refrigerator_id):
@@ -441,6 +473,114 @@ class RefrigeratorDetailView(HumanOperatorAPIView):
             Refrigerator.objects.prefetch_related("sensors"), pk=refrigerator_id
         )
         return Response(RefrigeratorDetailSerializer(refrigerator).data)
+
+    def patch(self, request, refrigerator_id):
+        if not _may_manage_business(request.user):
+            raise PermissionDenied("Your role cannot update refrigerators.")
+        refrigerator = get_object_or_404(Refrigerator, pk=refrigerator_id)
+        serializer = RefrigeratorWriteSerializer(
+            refrigerator, data=request.data, partial=True
+        )
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            refrigerator = serializer.save()
+            record_audit_event(
+                actor=request.user,
+                action="refrigerator.updated",
+                object_type="refrigerator",
+                object_id=refrigerator.pk,
+                metadata={
+                    "changed_fields": sorted(serializer.validated_data.keys()),
+                    "name": refrigerator.name,
+                    "location": refrigerator.location,
+                    "is_active": refrigerator.is_active,
+                },
+            )
+        return Response(RefrigeratorDetailSerializer(refrigerator).data)
+
+
+class SensorCreateView(HumanOperatorAPIView):
+    def post(self, request, refrigerator_id):
+        if not _may_manage_business(request.user):
+            raise PermissionDenied("Your role cannot create sensors.")
+        refrigerator = get_object_or_404(Refrigerator, pk=refrigerator_id)
+        serializer = SensorWriteSerializer(
+            data=request.data, context={"refrigerator": refrigerator}
+        )
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            sensor = serializer.save(refrigerator=refrigerator)
+            record_audit_event(
+                actor=request.user,
+                action="sensor.created",
+                object_type="sensor",
+                object_id=sensor.pk,
+                metadata={
+                    "refrigerator": str(refrigerator.pk),
+                    "name": sensor.name,
+                    "is_active": sensor.is_active,
+                },
+            )
+        return Response(SensorSummarySerializer(sensor).data, status=status.HTTP_201_CREATED)
+
+
+class SensorUpdateView(HumanOperatorAPIView):
+    def patch(self, request, sensor_id):
+        if not _may_manage_business(request.user):
+            raise PermissionDenied("Your role cannot update sensors.")
+        sensor = get_object_or_404(Sensor.objects.select_related("refrigerator"), pk=sensor_id)
+        serializer = SensorWriteSerializer(sensor, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            sensor = serializer.save()
+            record_audit_event(
+                actor=request.user,
+                action="sensor.updated",
+                object_type="sensor",
+                object_id=sensor.pk,
+                metadata={
+                    "changed_fields": sorted(serializer.validated_data.keys()),
+                    "refrigerator": str(sensor.refrigerator_id),
+                    "name": sensor.name,
+                    "is_active": sensor.is_active,
+                },
+            )
+        return Response(SensorSummarySerializer(sensor).data)
+
+
+class ThresholdPolicyCreateView(HumanOperatorAPIView):
+    def post(self, request, refrigerator_id=None):
+        if not _may_manage_business(request.user):
+            raise PermissionDenied("Your role cannot configure thresholds.")
+        refrigerator = (
+            get_object_or_404(Refrigerator, pk=refrigerator_id) if refrigerator_id else None
+        )
+        serializer = ThresholdPolicyWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+
+        with transaction.atomic():
+            policy, replaced = replace_threshold_policy(
+                refrigerator=refrigerator,
+                min_temperature=data["min_temperature"],
+                max_temperature=data["max_temperature"],
+                effective_from=data.get("effective_from"),
+                actor=request.user,
+            )
+            record_audit_event(
+                actor=request.user,
+                action="threshold_policy.created",
+                object_type="threshold_policy",
+                object_id=policy.pk,
+                metadata={
+                    "scope": f"refrigerator:{refrigerator.pk}" if refrigerator else "global",
+                    "min_temperature": str(policy.min_temperature),
+                    "max_temperature": str(policy.max_temperature),
+                    "effective_from": policy.effective_from.isoformat(),
+                    "replaced_policy": str(replaced.pk) if replaced else None,
+                },
+            )
+        return Response(ThresholdPolicySerializer(policy).data, status=status.HTTP_201_CREATED)
 
 
 class RefrigeratorMeasurementHistoryView(HumanOperatorAPIView):

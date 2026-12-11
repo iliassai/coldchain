@@ -14,6 +14,9 @@ from monitoring.views import (
     RefrigeratorDetailView,
     RefrigeratorListView,
     RefrigeratorMeasurementHistoryView,
+    SensorCreateView,
+    SensorUpdateView,
+    ThresholdPolicyCreateView,
 )
 
 from . import api, views
@@ -31,6 +34,18 @@ urlpatterns = [
         RefrigeratorMeasurementHistoryView.as_view(),
         name="refrigerator-measurements",
     ),
+    path(
+        "api/v1/refrigerators/<uuid:refrigerator_id>/sensors/",
+        SensorCreateView.as_view(),
+        name="sensor-create",
+    ),
+    path(
+        "api/v1/refrigerators/<uuid:refrigerator_id>/threshold-policies/",
+        ThresholdPolicyCreateView.as_view(),
+        name="refrigerator-threshold-policy-create",
+    ),
+    path("api/v1/sensors/<uuid:sensor_id>/", SensorUpdateView.as_view(), name="sensor-update"),
+    path("api/v1/threshold-policies/", ThresholdPolicyCreateView.as_view(), name="threshold-policy-create"),
     path("api/v1/exports/measurements.csv", MeasurementExportView.as_view(), name="measurement-export"),
     path("api/v1/exports/incidents.csv", IncidentExportView.as_view(), name="incident-export"),
     path("api/v1/incidents/", IncidentListView.as_view(), name="incident-list"),

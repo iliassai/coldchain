@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 from django.conf import settings
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -30,6 +31,50 @@ def effective_threshold_policy(refrigerator_id, at):
     ).filter(Q(effective_to__isnull=True) | Q(effective_to__gt=at))
     specific = applicable.filter(refrigerator_id=refrigerator_id).order_by("-effective_from")
     return specific.first() or applicable.filter(refrigerator__isnull=True).order_by("-effective_from").first()
+
+
+def replace_threshold_policy(
+    *, refrigerator, min_temperature, max_temperature, effective_from=None, actor=None
+):
+    """Close the current policy for the scope and create its successor.
+
+    ``ThresholdPolicy`` rows are immutable in practice. Editing a threshold means
+    ending the current open policy exactly when the new one starts, so historical
+    measurements keep resolving to the policy that was in force at the time.
+    """
+    effective_from = effective_from or timezone.now()
+    scope_key = f"refrigerator:{refrigerator.pk}" if refrigerator else "global"
+    if timezone.is_naive(effective_from):
+        raise ValidationError({"effective_from": "Datetime must include a timezone."})
+
+    with transaction.atomic():
+        current = (
+            ThresholdPolicy.objects.select_for_update()
+            .filter(scope_key=scope_key, effective_to__isnull=True)
+            .first()
+        )
+        if current is not None:
+            if current.effective_from >= effective_from:
+                raise ValidationError(
+                    {"effective_from": "Choose a time after the current policy starts."}
+                )
+            current.effective_to = effective_from
+            current.save(update_fields=("effective_to",))
+
+        policy = ThresholdPolicy(
+            refrigerator=refrigerator,
+            min_temperature=min_temperature,
+            max_temperature=max_temperature,
+            effective_from=effective_from,
+            created_by=actor,
+        )
+        try:
+            policy.save()
+        except DjangoValidationError as exc:
+            raise ValidationError(
+                exc.message_dict if hasattr(exc, "message_dict") else exc.messages
+            ) from None
+    return policy, current
 
 
 def _effective_policy(sensor, measured_at):
