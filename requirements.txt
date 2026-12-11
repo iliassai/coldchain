@@ -1,3 +1,4 @@
 Django==6.1.2
 djangorestframework==3.18.3
 pyTelegramBotAPI==4.37.1
+paho-mqtt==2.1.0

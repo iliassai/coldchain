@@ -37,6 +37,36 @@ class MeasurementIngestSerializer(serializers.Serializer):
         return value
 
 
+class MqttMeasurementIngestSerializer(serializers.Serializer):
+    schema_version = serializers.IntegerField()
+    idempotency_key = serializers.CharField(
+        max_length=128, required=False, allow_blank=False, trim_whitespace=True
+    )
+    temperature = serializers.DecimalField(max_digits=6, decimal_places=2)
+    humidity = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
+    measured_at = serializers.DateTimeField()
+
+    def validate_schema_version(self, value):
+        if value != 1:
+            raise serializers.ValidationError("Unsupported schema_version.")
+        return value
+
+    def validate_idempotency_key(self, value):
+        if not value:
+            raise serializers.ValidationError("This field may not be blank.")
+        return value
+
+    def validate_temperature(self, value):
+        if value < -100 or value > 100:
+            raise serializers.ValidationError("Temperature must be between -100 and 100 °C.")
+        return value
+
+    def validate_humidity(self, value):
+        if value is not None and (value < 0 or value > 100):
+            raise serializers.ValidationError("Humidity must be between 0 and 100 percent.")
+        return value
+
+
 class LegacyMeasurementIngestSerializer(serializers.Serializer):
     temp = serializers.DecimalField(max_digits=6, decimal_places=2)
     hum = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)

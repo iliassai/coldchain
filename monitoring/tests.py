@@ -1,5 +1,6 @@
 from datetime import timedelta
 from decimal import Decimal
+import json
 import uuid
 from unittest.mock import Mock
 
@@ -22,6 +23,7 @@ from .models import (
     SensorCredential,
     ThresholdPolicy,
 )
+from .mqtt import MqttConfig, handle_message
 from .notification_service import _notification_text, dispatch_incident_notifications
 from .services import record_measurement
 
@@ -1091,3 +1093,177 @@ class RefrigeratorReadAPITests(MonitoringFactoryMixin, TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
+
+
+class MqttIngestHandlerTests(MonitoringFactoryMixin, TestCase):
+    def setUp(self):
+        self.fridge, self.sensor, self.policy = self.make_sensor()
+
+    def topic(self, sensor_id=None, prefix="coldchain/v1"):
+        return f"{prefix}/sensors/{sensor_id or self.sensor.pk}/measurements"
+
+    def payload(self, **overrides):
+        data = {
+            "schema_version": 1,
+            "idempotency_key": "mqtt-sample-001",
+            "measured_at": timezone.now().isoformat(),
+            "temperature": 4.2,
+            "humidity": 61.0,
+        }
+        data.update(overrides)
+        return json.dumps(data)
+
+    def test_valid_message_is_ingested_through_the_service(self):
+        result = handle_message(self.topic(), self.payload(idempotency_key="mqtt-valid"))
+
+        self.assertEqual(result.status, "accepted")
+        self.assertTrue(result.accepted)
+        measurement = Measurement.objects.get()
+        self.assertEqual(measurement.sensor, self.sensor)
+        self.assertEqual(measurement.external_id, "mqtt-valid")
+        self.assertEqual(measurement.temperature, Decimal("4.20"))
+        self.assertEqual(result.measurement_id, str(measurement.pk))
+
+    def test_unknown_sensor_is_rejected_without_creating_a_measurement(self):
+        result = handle_message(self.topic(uuid.uuid4()), self.payload())
+
+        self.assertEqual(result.status, "rejected")
+        self.assertEqual(result.code, "unknown_sensor")
+        self.assertFalse(Measurement.objects.exists())
+
+    def test_inactive_sensor_or_refrigerator_is_rejected(self):
+        self.sensor.is_active = False
+        self.sensor.save(update_fields=("is_active",))
+        sensor_result = handle_message(self.topic(), self.payload())
+        self.assertEqual(sensor_result.code, "inactive_sensor")
+
+        self.sensor.is_active = True
+        self.sensor.save(update_fields=("is_active",))
+        self.fridge.is_active = False
+        self.fridge.save(update_fields=("is_active",))
+        fridge_result = handle_message(self.topic(), self.payload())
+        self.assertEqual(fridge_result.code, "inactive_sensor")
+        self.assertFalse(Measurement.objects.exists())
+
+    def test_malformed_topics_are_rejected(self):
+        topics = (
+            "coldchain/v1/sensors/not-a-uuid/measurements",
+            f"coldchain/v1/sensors/{self.sensor.pk}/readings",
+            f"coldchain/v2/sensors/{self.sensor.pk}/measurements",
+            f"coldchain/v1/sensors/{self.sensor.pk}/measurements/extra",
+            "",
+        )
+        for topic in topics:
+            with self.subTest(topic=topic):
+                result = handle_message(topic, self.payload())
+                self.assertEqual(result.status, "rejected")
+                self.assertEqual(result.code, "invalid_topic")
+        self.assertFalse(Measurement.objects.exists())
+
+    def test_malformed_payloads_are_rejected(self):
+        payloads = (
+            "{not json",
+            json.dumps({"schema_version": 1, "temperature": 4.2}),
+            self.payload(schema_version=2),
+            self.payload(measured_at=None),
+            self.payload(humidity=101),
+        )
+        for payload in payloads:
+            with self.subTest(payload=payload):
+                result = handle_message(self.topic(), payload)
+                self.assertEqual(result.status, "rejected")
+                self.assertEqual(result.code, "invalid_payload")
+        self.assertFalse(Measurement.objects.exists())
+
+    def test_out_of_range_temperature_is_rejected(self):
+        result = handle_message(self.topic(), self.payload(temperature=101))
+
+        self.assertEqual(result.code, "invalid_payload")
+        self.assertFalse(Measurement.objects.exists())
+
+    def test_out_of_threshold_reading_delegates_incident_creation_to_the_service(self):
+        result = handle_message(self.topic(), self.payload(idempotency_key="mqtt-hot", temperature=9))
+
+        self.assertEqual(result.status, "accepted")
+        self.assertTrue(Incident.objects.filter(status=Incident.Status.OPEN).exists())
+
+    def test_duplicate_key_is_idempotent(self):
+        payload = self.payload(idempotency_key="mqtt-dup")
+        first = handle_message(self.topic(), payload)
+        replay = handle_message(self.topic(), payload)
+
+        self.assertEqual(first.status, "accepted")
+        self.assertEqual(replay.status, "duplicate")
+        self.assertTrue(replay.accepted)
+        self.assertEqual(Measurement.objects.count(), 1)
+        self.assertEqual(replay.measurement_id, first.measurement_id)
+
+    def test_reusing_a_key_with_different_content_is_a_conflict(self):
+        first = handle_message(self.topic(), self.payload(idempotency_key="mqtt-conflict"))
+        conflict = handle_message(
+            self.topic(), self.payload(idempotency_key="mqtt-conflict", temperature=5)
+        )
+
+        self.assertEqual(first.status, "accepted")
+        self.assertEqual(conflict.status, "rejected")
+        self.assertEqual(conflict.code, "idempotency_conflict")
+        self.assertEqual(Measurement.objects.count(), 1)
+
+    def test_far_future_timestamp_is_rejected(self):
+        future = (timezone.now() + timedelta(hours=1)).isoformat()
+
+        result = handle_message(self.topic(), self.payload(measured_at=future))
+
+        self.assertEqual(result.status, "rejected")
+        self.assertEqual(result.code, "future_timestamp")
+        self.assertFalse(Measurement.objects.exists())
+
+    def test_missing_idempotency_key_uses_the_documented_fallback(self):
+        data = json.loads(self.payload())
+        data.pop("idempotency_key")
+
+        result = handle_message(self.topic(), json.dumps(data))
+
+        self.assertEqual(result.status, "accepted")
+        measurement = Measurement.objects.get()
+        self.assertTrue(measurement.external_id.startswith(f"mqtt:{self.sensor.pk}:"))
+        self.assertEqual(measurement.external_id, f"mqtt:{self.sensor.pk}:{measurement.measured_at.isoformat()}")
+
+    def test_custom_topic_prefix_is_honoured(self):
+        result = handle_message(
+            self.topic(prefix="lab/mqtt"), self.payload(), topic_prefix="lab/mqtt"
+        )
+
+        self.assertEqual(result.status, "accepted")
+        self.assertEqual(Measurement.objects.count(), 1)
+
+
+class MqttConfigTests(TestCase):
+    def test_credentials_are_required_when_anonymous_is_off(self):
+        with self.assertRaises(ValueError):
+            MqttConfig.from_env({})
+
+    def test_anonymous_is_only_allowed_on_loopback(self):
+        with self.assertRaises(ValueError):
+            MqttConfig.from_env(
+                {"MQTT_BROKER_HOST": "192.168.1.10", "MQTT_ALLOW_ANONYMOUS": "true"}
+            )
+
+        config = MqttConfig.from_env({"MQTT_ALLOW_ANONYMOUS": "true"})
+
+        self.assertTrue(config.allow_anonymous)
+        self.assertEqual(config.subscription_topic, "coldchain/v1/sensors/+/measurements")
+
+    def test_tls_and_topic_prefix_are_configurable(self):
+        config = MqttConfig.from_env(
+            {
+                "MQTT_USERNAME": "adapter",
+                "MQTT_PASSWORD": "secret",
+                "MQTT_TLS": "true",
+                "MQTT_TOPIC_PREFIX": "lab/mqtt/",
+            }
+        )
+
+        self.assertTrue(config.use_tls)
+        self.assertEqual(config.topic_prefix, "lab/mqtt")
+        self.assertEqual(config.subscription_topic, "lab/mqtt/sensors/+/measurements")
