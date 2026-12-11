@@ -1,6 +1,6 @@
 # Cold Chain security policy
 
-**Version:** 1.0 · **Date:** 10 December 2026
+**Version:** 1.1 · **Date:** 11 December 2026
 **Scope:** sensor-to-backend ingestion (MQTT V1), human API, secrets, and deployment boundaries.
 **Related:** [CDC](cahier-des-charges-coldchain-v1.md), [backend architecture](backend-architecture.md), [coherence report](coherence-report-tp-cdc.md).
 
@@ -42,7 +42,7 @@ ingestion service -> Measurement / Incident / notifications
 
 - Broker listens only on loopback (`127.0.0.1`) or a private LAN interface. Never expose `1883` to the internet.
 - `allow_anonymous false` by default.
-- Devices authenticate with a broker username/password. A **single shared device account** is acceptable for V1; this is a documented residual risk.
+- Devices authenticate with a broker username/password. A **single shared device account** is acceptable for V1; this is a documented residual risk. Per-device hardening is **not required for V1** and is treated as an optional V2 improvement, not a delivery blocker.
 - The adapter uses a separate broker account with subscribe rights on the measurement topic only.
 - `retain=false`; devices have publish-only rights; no wildcard subscriptions for devices.
 - TLS is required whenever the MQTT link crosses a network the team does not control. On an isolated loopback/lab segment it may be omitted.
@@ -106,7 +106,7 @@ ingestion service -> Measurement / Incident / notifications
 | Shared device broker account | One device can publish as another sensor | Security is not the sensor's responsibility in V1; private lab deployment | Private broker, adapter validation, structured logs, V2 per-device ACLs |
 | Plaintext MQTT on isolated LAN | Eavesdropping or injection on the local segment | Lab scope | Network isolation; TLS when crossing untrusted links |
 | No payload signature | Replay or forged payload by a broker client | Same as above | Broker auth, idempotency, timestamp bounds, range checks |
-| Long-running subscriber not on PythonAnywhere | MQTT cannot run on the current target | Platform limit | Host broker + adapter on a suitable service; document deployment |
+| Long-running subscriber and broker not on PythonAnywhere | MQTT cannot run on the previous target | Platform limit; PythonAnywhere is no longer the deployment target | Host Django, broker, and adapter on a VPS/container; platform choice still open |
 
 ## 9. Secrets
 

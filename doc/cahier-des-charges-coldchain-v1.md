@@ -1,7 +1,7 @@
 # Cahier des charges — Cold Chain Monitoring
 
-**Version :** 1.2  
-**Date :** 10 décembre 2026  
+**Version :** 1.3
+**Date :** 11 décembre 2026
 **Statut :** Proposition à valider par l'encadrant  
 **Objet :** Supervision de la chaîne du froid, détection d'incidents et gestion des alertes  
 **Équipe projet :** Cold Chain  
@@ -106,7 +106,7 @@ Le TP fourni a permis de valider progressivement la logique métier : détection
 | Gestion des comptes V1 | Interface d'administration Django | Permet de livrer rapidement la création, la modification, la désactivation et l'attribution des rôles. Une interface dédiée pourra suivre. |
 | Base de données | SQLite en développement, PostgreSQL en production | SQLite simplifie le prototypage local ; PostgreSQL est requis pour les accès concurrents et le déploiement. |
 | Seuils | 2–8 °C par défaut, configurables | La plage 2–8 °C est la règle métier de référence ; elle doit pouvoir être adaptée par réfrigérateur. |
-| Capteur muet | Inclus à 40 minutes | Correspond à deux cycles de mesure manquants ; règle à confirmer avec l'encadrant. |
+| Capteur muet | Inclus à 40 minutes | Correspond à deux cycles de mesure manquants ; règle actée. |
 | Données historiques | Conservation indéfinie | Pas de purge automatique dans la première version. |
 
 ---
@@ -117,10 +117,10 @@ Le TP fourni a permis de valider progressivement la logique métier : détection
 
 | Acteur | Rôle | Besoins principaux |
 |---|---|---|
-| **Administrateur** | Exploitation et administration technique | Gérer les comptes, les rôles et les droits ; assister le N3 sur les réfrigérateurs, capteurs et seuils ; superviser en lecture seule, consulter l'historique, les exports et l'audit. Il n'accuse pas réception et ne commente pas les incidents. |
+| **Administrateur** | Exploitation et administration technique | Gérer les comptes, les rôles et les droits ; assister le N3 sur les réfrigérateurs, capteurs et seuils via l'administration Django ; superviser en lecture seule, consulter l'historique, les exports et l'audit. Il n'accuse pas réception et ne commente pas les incidents. |
 | **Opérateur niveau 1 (N1)** | Profil le plus technique, premier notifié | Consulter le dashboard, accuser réception, commenter, suivre les incidents ouverts. |
 | **Opérateur niveau 2 (N2)** | Responsable intermédiaire | Mêmes droits que N1 ; notifié après 1 heure si l'incident n'est pas résolu. |
-| **Opérateur niveau 3 (N3)** | Directeur général | Droits de N1 et N2, plus l'historique, l'export CSV, la configuration des seuils et la gestion des équipements. |
+| **Opérateur niveau 3 (N3)** | Directeur général | Toutes les permissions métier : droits de N1 et N2, plus l'historique, l'export CSV, la configuration des seuils et la gestion des équipements. Il ne gère pas les comptes ni les rôles. |
 | **Capteur / passerelle IoT** | Envoi des mesures | Publier des mesures de température et d'humidité de manière fiable et idempotente, par MQTT en V1 ; HTTP(S) reste disponible pour le simulateur et la compatibilité. |
 | **Système / ordonnanceur** | Traitement automatique | Créer les incidents, planifier et envoyer les notifications, marquer les acquittements manqués, détecter les capteurs muets. |
 
@@ -160,7 +160,7 @@ Le niveau 3 dispose par défaut de deux capacités de gestion : l'édition des s
 | **F8** | Export CSV | Must | Exporter les mesures et les incidents filtrés au format CSV. |
 | **F9** | Gestion des comptes | Must | Créer, modifier et désactiver les comptes, attribuer les rôles, conserver l'historique. |
 | **F10** | Traçabilité | Must | Journaliser toute action significative avec auteur, date et objet concerné. |
-| **F11** | Détection de capteur muet | Should / à valider | Créer un incident lorsqu'aucune mesure n'est reçue pendant 40 minutes. |
+| **F11** | Détection de capteur muet | Must | Créer un incident lorsqu'aucune mesure n'est reçue pendant 40 minutes. |
 
 ### 6.1 F1 — Acquisition des mesures
 
@@ -291,7 +291,7 @@ Le niveau 3 dispose par défaut de deux capacités de gestion : l'édition des s
 - L'escalade et les notifications utilisent le même calendrier que les incidents de température.
 - Une mesure de reprise peut ouvrir en parallèle un incident de température si elle est hors plage.
 - Les ticks répétés de l'ordonnanceur ne créent pas d'incidents en double.
-- Cette règle est proposée pour inclusion ; elle reste à confirmer avec l'encadrant.
+- Règle actée : le seuil de 40 minutes est appliqué en V1.
 
 ---
 
@@ -420,7 +420,7 @@ Contraintes structurantes :
 | Notifications V1 | Telegram Bot API |
 | Notifications V2 | Application mobile et notifications push |
 | Ordonnanceur | Commande de gestion Django exécutée chaque minute (cron ou équivalent) |
-| Déploiement cible | PythonAnywhere ou équivalent |
+| Déploiement cible | À définir hors PythonAnywhere (VPS ou conteneur) pour Django, broker et adaptateur ; PostgreSQL pour la production |
 | Sécurité transport | Broker MQTT privé et authentifié, TLS recommandé (obligatoire hors réseau maîtrisé) ; HTTPS hors développement local |
 
 ### 9.2 Composants applicatifs
@@ -582,7 +582,7 @@ L'ingestion HTTP exige un credential capteur et une clé d'idempotence. Le capte
 | Lot | Contenu | Statut proposé |
 |---|---|---|
 | **Lot 1 — Socle métier** | Modèle de données, ingestion authentifiée et idempotente, seuils, incidents de température, notifications Telegram, accusés et commentaires, chronologie. | Réalisé dans le prototype actuel |
-| **Lot 2 — Complétude backend** | API de lecture des réfrigérateurs et mesures, dashboard summary, exports CSV, audit générique, incidents de capteur muet, capacités de gestion N3, contrat OpenAPI. | En cours / à planifier |
+| **Lot 2 — Complétude backend** | API de lecture des réfrigérateurs et mesures, exports CSV, audit générique, incidents de capteur muet, capacités de gestion N3, adaptateur MQTT, contrat OpenAPI. | Réalisé, sauf dashboard summary (si requis) et contrat OpenAPI |
 | **Lot 3 — Frontend web** | Interface React, dashboard, historique avec plage de dates, incidents, accusés et commentaires, gestion des rôles à l'affichage. | À planifier après le lot 2 |
 | **Lot 4 — Intégration et démonstration** | Intégration capteur réel, tests de bout en bout, déploiement, documentation, scénario de démonstration. | À planifier |
 | **Lot 5 — Évolutions** | Notification mobile native, analytique avancée, optimisation et industrialisation. | V2 |
@@ -618,7 +618,7 @@ L'ingestion HTTP exige un credential capteur et une clé d'idempotence. Le capte
 | **F10** | Modifier un seuil ou un compte | Un événement d'audit horodaté et attribué est créé. |
 | **F10** | Tenter de modifier ou supprimer un événement d'audit | L'opération est refusée. |
 | **F10** | Connecté en N1, N2 ou N3, ouvrir le journal d'audit | L'accès est refusé ; seul l'administrateur consulte l'audit. |
-| **F11** | Interrompre l'envoi des mesures d'un capteur pendant 40 minutes | Un incident de capteur muet est créé (règle à valider). |
+| **F11** | Interrompre l'envoi des mesures d'un capteur pendant 40 minutes | Un incident de capteur muet est créé et résolu à la prochaine mesure valide. |
 | **F11** | Reprendre l'envoi après un incident de silence | L'incident de silence est résolu à la prochaine mesure valide. |
 | **Sécurité** | Accéder à une API opérateur sans authentification | La requête est rejetée. |
 | **Fiabilité** | Simuler deux ingestions concurrentes pour le même réfrigérateur | Un seul incident ouvert est créé. |
@@ -643,23 +643,34 @@ L'ingestion HTTP exige un credential capteur et une clé d'idempotence. Le capte
 
 ---
 
-## 15. Points à valider avec l'encadrant
+## 15. Décisions actées et points encore ouverts
 
-1. **Capteur muet :** confirmer la création d'un incident après 40 minutes sans mesure reçue, avec résolution à la prochaine mesure valide.
-2. **Canal de notification :** valider Telegram comme canal V1 et l'application mobile avec notifications push comme évolution V2.
-3. **Capacités du niveau 3 :** confirmer que le N3 gère par défaut les seuils et les équipements (réfrigérateurs, capteurs), sans accès à la gestion des comptes. L'administrateur conserve ces capacités pour l'assistance technique, mais reste en lecture seule sur les incidents.
-4. **Gestion des comptes :** valider l'utilisation de l'administration Django en V1 et une interface dédiée en V2.
-5. **Authentification mobile :** choisir entre session Django, Basic Auth ou jetons courts pour les clients mobiles.
-6. **Volume cible :** préciser le nombre de réfrigérateurs, de capteurs, d'utilisateurs et de mesures attendus pour dimensionner la production.
-7. **Conservation des données :** confirmer la conservation indéfinie sans purge automatique.
-8. **Anciennes données :** confirmer l'absence d'import des mesures `Dht11` historiques.
-9. **Temps réel :** confirmer que le polling périodique suffit pour la V1, sans WebSocket.
-10. **Accès au journal d'audit :** confirmer que seul l'administrateur consulte l'audit, ou ouvrir un accès en lecture seule au N3 pour la gouvernance.
-11. **Transport MQTT :** confirmer le profil de sécurité V1 : broker privé et authentifié, compte capteur partagé accepté, identité portée par le topic et validée côté serveur, montée vers des credentials par capteur en V2.
+### 15.1 Décisions actées (11 décembre 2026)
+
+| Sujet | Décision |
+|---|---|
+| Transport capteur | MQTT V1 ; broker privé et authentifié ; UUID du capteur dans le topic, validé côté serveur |
+| Sécurité par capteur | Faiblesse acceptée en V1 : compte broker partagé ; credentials et ACL par capteur possibles en V2 |
+| Capteur muet | Incident après 40 minutes sans mesure, résolu à la prochaine mesure valide |
+| Droits N3 | Toutes les permissions métier : historique, exports, seuils et équipements ; pas de gestion des comptes |
+| Administrateur | Comptes, rôles et exploitation technique via Django admin ; lecture seule sur les incidents |
+| Canal de notification | Telegram en V1 ; application mobile native en V2 |
+| Hébergement | PythonAnywhere écarté ; cible à choisir (VPS ou conteneur) pour Django, broker et adaptateur |
+
+### 15.2 Points encore ouverts
+
+1. **Interface de gestion des comptes :** administration Django en V1, interface dédiée en V2 ?
+2. **Authentification mobile :** session, Basic Auth ou jetons courts pour les clients mobiles (V2).
+3. **Volume cible :** nombre de réfrigérateurs, capteurs, utilisateurs et mesures attendus.
+4. **Conservation des données :** confirmer la conservation indéfinie sans purge automatique.
+5. **Anciennes données :** confirmer l'absence d'import des mesures `Dht11` historiques.
+6. **Temps réel :** confirmer que le polling périodique suffit en V1, sans WebSocket.
+7. **Accès au journal d'audit :** administrateur seul, ou lecture en plus pour le N3 ?
+8. **Hébergement :** choisir la plateforme concrète et le dimensionnement.
 
 ---
 
-## 16. État d'avancement du prototype au 10 décembre 2026
+## 16. État d'avancement du prototype au 11 décembre 2026
 
 Cette section est indicative : elle permet de situer le prototype actuel par rapport au présent cahier des charges. Elle ne réduit pas le périmètre cible.
 
@@ -669,26 +680,28 @@ Cette section est indicative : elle permet de situer le prototype actuel par rap
 | Réfrigérateurs, capteurs et credentials | Implémenté | Modèles, credential haché et révocable, provisioning. |
 | Seuils globaux et par réfrigérateur | Implémenté | Politiques datées, immuables, sans chevauchement. |
 | Ingestion authentifiée et idempotente | Implémenté | `/api/v1/ingest/measurements/` et adaptateur `/api/post`. |
-| Adaptation MQTT V1 | Non implémentée | Transport requis pour le capteur connecté ; l'adaptateur devra réutiliser le service d'ingestion, valider l'UUID du topic et ne jamais écrire directement dans les modèles. |
+| Adaptation MQTT V1 | Implémentée | Commande `mqtt_ingest` : validation de l'UUID du topic, appel du service d'ingestion partagé, aucune écriture directe dans les modèles. La configuration du broker privé et le déploiement restent à faire. |
 | Détection et résolution d'incident de température | Implémenté | Transactions atomiques, contrainte d'unicité, gestion des mesures obsolètes. |
 | Notifications et escalade Telegram | Implémenté | N1 à t=0, N2 à 1 h, N3 à 2 h, rappels toutes les 20 min. |
 | Accusé de réception et commentaires | Implémenté | Par notification, avec auteur, date et chronologie. |
 | Journal d'incident et chronologie | Implémenté | API liste, détail et timeline. |
 | Simulation d'incident de test | Implémenté | Via l'administration Django, avec données de test isolées. |
-| API de lecture des réfrigérateurs et mesures | Planifié | Nécessaire au dashboard et à l'historique. |
-| Dashboard web React et historique | Planifié | Le dashboard actuel est une page de développement statique ; le frontend est différé. |
-| Exports CSV | Planifié | Mesures et incidents, réservés N3/admin. |
-| Audit générique append-only | Planifié | Les accusés et commentaires sont déjà des enregistrements historiques, mais l'audit global reste à ajouter. |
-| Incident de capteur muet | Planifié | Règle confirmée dans la conception, implémentation à venir. |
-| Capacités de gestion N3 | Planifié | Gestion des équipements et édition des seuils attribuées au N3. |
-| Contrat OpenAPI et endpoint utilisateur courant | Planifié | Nécessaire à l'intégration frontend. |
+| API de lecture des réfrigérateurs et mesures | Implémenté | Réfrigérateurs, utilisateur courant et historique borné/paginé des mesures. |
+| Dashboard web React et historique | Planifié | Le dashboard actuel est une page de développement statique ; les API de lecture sont prêtes pour le frontend. |
+| Exports CSV | Implémenté | Mesures et incidents filtrés, réservés N3/admin, avec limite de lignes. |
+| Audit générique append-only | Implémenté | Événements immuables pour les changements de seuils, équipements, comptes/rôles, accusés/commentaires, credentials et transitions d'incident ; API réservée à l'administrateur. |
+| Incident de capteur muet | Implémenté | Un incident `SENSOR_SILENT` par capteur après 40 min, résolu à la prochaine mesure valide. |
+| Capacités de gestion N3 | Implémenté | Création/modification des réfrigérateurs et capteurs, création des seuils globaux et par réfrigérateur ; pas de gestion des comptes. |
+| Contrat OpenAPI et endpoint utilisateur courant | Partiel | `GET /api/v1/users/me/` est implémenté ; le schéma OpenAPI et les jeux de données de smoke-test restent à ajouter. |
 | Notification mobile native | V2 | Hors périmètre backend actuel. |
-| Vérification PostgreSQL et déploiement | Planifié | Les tests actuels tournent sur SQLite ; les accès concurrents doivent être vérifiés sur PostgreSQL. |
+| Vérification PostgreSQL et déploiement | Planifié | Les tests actuels tournent sur SQLite ; les accès concurrents doivent être vérifiés sur PostgreSQL. L'hébergement cible reste à choisir hors PythonAnywhere. |
 
 **Vérifications effectuées :**
 
 - `python manage.py check` : aucune erreur.
-- Suite de tests Django : 45 tests réussis.
+- `makemigrations --check --dry-run` : aucun changement ; `migrate --check` : aucune migration en attente.
+- Suite de tests Django : 99 tests réussis.
+- Dernier point vérifié : `982f9c7 feat: add level 3 business management APIs`.
 - Branche de travail : `feat/cold-chain-backend-v1`.
 
 ---
@@ -713,7 +726,7 @@ Cette section est indicative : elle permet de situer le prototype actuel par rap
 | Absence de notifications | Remplacé | Escalade N1/N2/N3 avec rappels. |
 | Absence d'export CSV | Remplacé | Export inclus pour N3/admin. |
 | Absence d'audit | Remplacé | Journal d'audit append-only. |
-| Absence de détection de capteur muet | Remplacé | Incident de silence après 40 minutes, à valider. |
+| Absence de détection de capteur muet | Remplacé | Incident de silence après 40 minutes, règle actée. |
 | Dashboard avec graphiques | Conservé et étendu | Ajout du filtre de dates, du multi-réfrigérateur et de la consultation mobile. |
 | TP MQTT : broker Mosquitto | Transport V1 retenu | MQTT est le transport du capteur connecté ; HTTP(S) reste le chemin de compatibilité. |
 | TP MQTT : publication toutes les 5 secondes | Non repris | La cadence cible reste 20 minutes ; 5 secondes seulement pour une démonstration courte. |
@@ -745,4 +758,4 @@ Cette section est indicative : elle permet de situer le prototype actuel par rap
 
 ---
 
-*Document rédigé pour le projet Cold Chain Monitoring. Les éléments marqués « à valider » doivent être confirmés avec l'encadrant avant la recette finale.*
+*Document rédigé pour le projet Cold Chain Monitoring. Les points encore ouverts de la section 15.2 doivent être confirmés avant la recette finale.*

@@ -1,9 +1,9 @@
 # Backend implementation plan
 
-**Status:** Foundation, temperature lifecycle, operator workflow, and Telegram escalation implemented; backend completion work remains
+**Status:** V1 backend features implemented (read APIs, MQTT adapter, CSV exports, audit journal, silent sensors, N3 business APIs); remaining work is the API contract, PostgreSQL verification, operational hardening, and hosting
 **Architecture reference:** [Backend architecture](backend-architecture.md)
 
-This plan turns the backend proposal into staged, reviewable work. The implementation branch is completing the backend before frontend integration begins; see [progress checkpoint](progress.md) for verified state and the remaining backend work.
+This plan turns the backend proposal into staged, reviewable work. The implementation branch has completed the V1 backend feature set; see [progress checkpoint](progress.md) for verified state and the remaining contract/operations work.
 
 ## Branch
 
@@ -41,7 +41,7 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 
 ### 0. Implementation environment and established choices
 
-- Keep SQLite for local development. Run concurrency-sensitive integration tests against PostgreSQL and select/configure the PythonAnywhere production database before deployment.
+- Keep SQLite for local development. Run concurrency-sensitive integration tests against PostgreSQL and select/configure the production database on the final VPS/container host. PythonAnywhere is no longer the target.
 - Current human API authentication is Django session or HTTP Basic; native/mobile token auth remains out of scope. Admins provision operator accounts in Django admin; invitation/password-reset email flows are deferred.
 - Configure a global or refrigerator-specific threshold through Django admin; reject ingestion when no effective policy exists. Notification recipients are all active users at each reached operator level; Telegram is the selected delivery channel.
 - Pin required dependencies in `requirements.txt` only when the corresponding feature is implemented.
@@ -57,11 +57,11 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 
 ### 2. Incident lifecycle, operator workflow, and audit
 
-- [x] Add incident, acknowledgement, and comment models; generic audit events remain.
+- [x] Add incident, acknowledgement, and comment models, plus generic append-only audit events.
 - [x] Implement atomic incident transitions from chronologically newer measurements.
 - [x] Add database/application protection against duplicate open incidents under concurrent ingestion.
 - [x] Implement role-filtered incident list/detail/timeline endpoints and operator acknowledgement/comment actions.
-- Record system state transitions, threshold edits, account changes, and operator actions in the generic audit history. Acknowledgements and comments are themselves immutable action records; generic audit events remain future work.
+- [x] Record system state transitions, threshold edits, account changes, and operator actions in the generic audit history. Acknowledgements and comments are themselves immutable action records and also create audit events.
 
 ### 3. Durable escalation and notification delivery
 
@@ -73,30 +73,30 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 
 ### 4. Monitoring, history, and exports
 
-- [ ] Add refrigerator list/detail read endpoints with active state, effective threshold, latest reading, and last-seen information.
-- [ ] Add bounded, paginated measurement history with refrigerator and date filters.
+- [x] Add refrigerator list/detail read endpoints with active state, effective threshold, latest reading, and last-seen information.
+- [x] Add bounded, paginated measurement history with refrigerator and date filters.
 - [x] Incident list/detail/timeline reads and operator permissions are implemented; keep their filters and role visibility covered by tests.
 - [ ] Add a dashboard summary endpoint if it is required by the backend consumers.
-- [ ] Add filtered measurement and incident CSV exports for level 3/admin, with safe streaming and consistent filters.
+- [x] Add filtered measurement and incident CSV exports for level 3/admin, with safe streaming and consistent filters.
 - [x] Store humidity readings; humidity is history/chart/export data and does not create incidents.
 
 ### 5. Audit and account/threshold history
 
-- [ ] Add immutable generic audit events for threshold changes, account/role changes, and administrative actions.
-- [ ] Record system incident transitions and notification delivery outcomes where existing records do not already provide sufficient history.
-- [ ] Verify audit records omit secrets and cannot be modified or deleted through operator APIs.
-- [ ] Add separate administrator-controlled per-user permissions for level 3 refrigerator/sensor management and temperature-threshold editing; neither permission may elevate the account to `ADMIN` or grant user/role management.
+- [x] Add immutable generic audit events for threshold changes, account/role changes, and administrative actions.
+- [x] Record system incident transitions and notification delivery outcomes where existing records do not already provide sufficient history.
+- [x] Verify audit records omit secrets and cannot be modified or deleted through operator APIs.
+- [x] Grant level 3 all business-management permissions by default: refrigerator/sensor management and temperature-threshold editing, alongside history and CSV exports. None of these may elevate the account to `ADMIN` or grant user/role management; the administrator keeps Django admin access for technical support.
 
 ### 6. Backend integration contract
 
-- [ ] Add a stable current-user endpoint and document the supported human authentication flow for API consumers.
+- [x] Add a stable current-user endpoint and document the supported human authentication flow for API consumers.
 - [ ] Check in an OpenAPI schema or equivalent API contract with request/response and error examples.
 - [ ] Document seeded local backend data and role-based API smoke-test steps.
 
 ### 7. Silent sensor detection and operational readiness
 
 - [x] Confirm scope: one silence incident per sensor after 40 minutes without an accepted reading; resolve on that sensor's next valid reading and use the existing operator escalation ladder.
-- [ ] Implement sensor-specific silence incidents and tests. Their trigger has no measurement; a recovery reading may also open a separate temperature incident if it is out of range.
+- [x] Implement sensor-specific silence incidents and tests. Their trigger has no measurement; a recovery reading may also open a separate temperature incident if it is out of range.
 - [ ] Add liveness/readiness endpoints, structured logging, and operational notes for backups, migrations, and credential rotation.
 - [ ] Verify worker and API behavior after restart and during provider/database/queue failure conditions.
 - [ ] Run PostgreSQL integration tests for row locking and database-specific constraints; SQLite results do not cover these behaviors.
@@ -108,16 +108,16 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 MQTT is the required V1 sensor transport (HTTPS remains the simulator/compatibility path). The supplied `temp/IOT_MQTT` project is reference material, not a production implementation. Follow the trust model in [security-policy.md](security-policy.md).
 
 - [x] Confirm the expected transport: MQTT for the connected sensor; HTTP(S) for simulator/tests/compatibility.
-- [ ] Define the topic and payload contract: `coldchain/v1/sensors/{sensor_uuid}/measurements`, with `schema_version`, `idempotency_key`, `measured_at`, `temperature`, `humidity`. Do not send the HTTP credential in the payload.
-- [ ] Implement a long-running `mqtt_ingest` command that parses the topic UUID, validates an existing active `Sensor`, and calls the existing ingestion service; reject direct model writes and auto-created sensors.
+- [x] Define the topic and payload contract: `coldchain/v1/sensors/{sensor_uuid}/measurements`, with `schema_version`, `idempotency_key`, `measured_at`, `temperature`, `humidity`. Do not send the HTTP credential in the payload.
+- [x] Implement a long-running `mqtt_ingest` command that parses the topic UUID, validates an existing active `Sensor`, and calls the existing ingestion service; reject direct model writes and auto-created sensors.
 - [ ] Configure broker authentication (`allow_anonymous false` by default), private bind, TLS outside the trusted network, and a separate adapter account. V1 may use one shared device account; per-device ACLs are V2.
-- [ ] Test valid ingestion, unknown/inactive sensor UUIDs, malformed topics, duplicate idempotency keys, malformed payloads, revoked broker access, and reconnection behavior.
-- [ ] Document that dashboard/history/export/ACK/audit remain HTTP-only and that the LED actuator is out of scope.
-- [ ] Choose a deployment target for the broker and subscriber; PythonAnywhere cannot host the long-running subscriber as-is.
+- [x] Test valid ingestion, unknown/inactive sensor UUIDs, malformed topics, duplicate idempotency keys, malformed payloads, and broker configuration validation. Live broker reconnection remains an operational check.
+- [x] Document that dashboard/history/export/ACK/audit remain HTTP-only and that the LED actuator is out of scope.
+- [ ] Choose and document a VPS/container platform for Django, PostgreSQL, the broker, and the subscriber; PythonAnywhere cannot host the long-running subscriber and is ruled out as the target.
 
 ## Remaining product decisions
 
-Temperature incidents require a valid sensor reading to resolve; administrators cannot close them manually. Keep measurement, audit, and notification data indefinitely without automated deletion. Develop and verify locally, then deploy the Django app to PythonAnywhere after backend completion; the MQTT broker and adapter need a separate suitable host. See [backend-architecture.md](backend-architecture.md#11-decisions-and-confirmed-scope) for the full decision register. The remaining planning inputs are expected production scale and the broker/adapter hosting choice.
+Temperature incidents require a valid sensor reading to resolve; administrators cannot close them manually. Keep measurement, audit, and notification data indefinitely without automated deletion. Develop and verify locally, then deploy Django, PostgreSQL, the MQTT broker, and the adapter to a VPS/container host; PythonAnywhere is ruled out. See [backend-architecture.md](backend-architecture.md#11-decisions-and-confirmed-scope) for the full decision register. The remaining planning inputs are expected production scale and the concrete hosting platform.
 
 ## Required tests before merge
 

@@ -1,7 +1,7 @@
 # Cold Chain implementation checkpoint
 
 **Implementation branch:** `feat/cold-chain-backend-v1`
-**Latest verified implementation checkpoint:** `f394e5e feat: add incident operator notifications`
+**Latest verified implementation checkpoint:** `982f9c7 feat: add level 3 business management APIs` (99 tests)
 
 This snapshot records the backend implementation and the local sensor flow. The executable backend and firmware are in this branch. See [sensor-onboarding.md](sensor-onboarding.md) for repeatable local setup and device provisioning.
 
@@ -55,19 +55,36 @@ This snapshot records the backend implementation and the local sensor flow. The 
 - The reference project also has duplicate `led_command` definitions and a `led/<device_id>/` route that does not match the final function signature. These defects are irrelevant to Cold Chain because the LED feature is out of scope, and the code is not reused.
 - No MQTT code was added to the product in this checkpoint. The CDC, architecture, and security policy now state the V1 transport decision and the validation question for the professor.
 
-## Backend completion roadmap
+## Decisions confirmed (11 December 2026)
 
-Backend work continues before frontend implementation or live frontend integration. The ordered remaining tasks are:
+- Per-device security is **not required for V1**. A shared device broker account on a private, authenticated broker is accepted; per-device credentials/ACLs remain an optional V2 improvement, not a delivery blocker.
+- Silent-sensor detection is **confirmed**: one incident per sensor after 40 minutes without an accepted reading, resolved by that sensor's next valid reading, using the existing escalation ladder.
+- **N3 has all business permissions by default**: history, CSV exports, refrigerator/sensor management, and threshold editing. N3 still cannot manage accounts or roles. The administrator retains technical/account capabilities through Django admin and remains read-only on incidents.
+- **Telegram is the V1 notification channel.** Native mobile push is V2.
+- **PythonAnywhere is ruled out.** The Django app, PostgreSQL, MQTT broker, and long-running adapter need a VPS or container host; the concrete platform and sizing remain open.
+- The MQTT reference material is committed under `temp/` with Wi-Fi credentials replaced by placeholders; `temp/secrets.h` is ignored.
 
-1. Add refrigerator list/detail, latest-reading, and bounded measurement-history read APIs.
-2. Add immutable generic audit events for threshold, account/role, and administrative changes.
-3. Complete backend integration contracts: current-user/auth documentation, OpenAPI examples, and repeatable local role/API smoke-test data.
-4. Add filtered measurement and incident CSV exports for level 3/admin.
-5. Add separate administrator-controlled level 3 permissions for refrigerator/sensor management and threshold editing. Neither permission grants admin or user/role management.
-6. Implement one silent-sensor incident per sensor after 40 minutes without an accepted reading; resolve on that sensor's next valid reading and use the existing escalation ladder.
-7. Verify concurrency-sensitive behavior against PostgreSQL, review worker/provider failure recovery, and document backups, migrations, and credential rotation.
-8. Add the required MQTT adapter over the existing ingestion service: private authenticated broker, topic-UUID validation, 20-minute cadence, idempotency, and no direct model writes. Do not copy the TP's anonymous broker, 5-second cadence, LED command, or HTTP secret in the payload.
+The read APIs, MQTT adapter, CSV exports, silent-sensor incidents, audit journal, and N3 business APIs are now complete. The next session focuses on the OpenAPI/smoke-test contract, PostgreSQL verification, and hosting. See [next-session-backend.md](next-session-backend.md) for the handoff and [frontend-kickstart.md](frontend-kickstart.md) for the mock-first React plan.
 
-Frontend work is intentionally deferred until these backend tasks are complete or explicitly moved out of scope. See [backend-implementation-plan.md](backend-implementation-plan.md) for acceptance checks and [frontend-readiness.md](frontend-readiness.md) for the later integration gate.
+## Backend completion milestone (11 December 2026)
 
-Confirmed scope decisions: CSV exports are included for level 3/admin; each sensor gets its own silence incident after 40 minutes and the incident resolves on that sensor's next valid reading; level 3 device management and threshold editing are separate optional per-user permissions; admins cannot manually close incidents; humidity is stored for history/charts/CSV without incident generation; legacy `Dht11` data will not be imported; data is retained indefinitely without automatic deletion; admins provision accounts through Django admin; work stays local until backend completion, then the Django app deploys to PythonAnywhere while the MQTT broker and long-running adapter need a separate suitable host. Production scale still needs an estimate before deployment capacity planning. The full decision register is in [backend-architecture.md](backend-architecture.md#11-decisions-and-confirmed-scope).
+The V1 backend roadmap is implemented on `feat/cold-chain-backend-v1`:
+
+- **Read APIs:** refrigerator list/detail, current user, and bounded/paginated measurement history (`88b9691`).
+- **MQTT ingestion:** long-running `manage.py mqtt_ingest` adapter over the shared ingestion service, with topic-UUID identity validation and no direct model writes (`f94651a`). Broker configuration and deployment remain operational tasks.
+- **CSV exports:** filtered measurement and incident exports for N3/admin, with row limits (`7077803`).
+- **Silent sensors:** one `SENSOR_SILENT` incident per sensor after 40 minutes without an accepted reading, resolved by the next valid reading, using the existing escalation ladder (`77cea8e`).
+- **Audit journal:** append-only `AuditEvent` history, recorded for refrigerator/sensor/threshold changes, account/role changes via Django admin, acknowledgements/comments, credential issuance, and system incident transitions. `GET /api/v1/audit-events/` is **ADMIN only**; N3 is explicitly denied (`558af20`).
+- **N3 business APIs:** refrigerator create/update, sensor create/update, and global/per-refrigerator threshold policy creation. Threshold edits close the current immutable policy at the new policy's `effective_from` and create a successor (`982f9c7`).
+- **Verification:** `manage.py check` clean, `makemigrations --check` no changes, `migrate --check` clean, and **99 Django tests pass** on the local SQLite database. Migrations added: `monitoring/0007...` and `audit/0001_initial.py`.
+
+### Remaining before production
+
+1. Check in an OpenAPI schema or equivalent API contract with request/response and error examples.
+2. Add repeatable seeded local data and role-by-role API smoke-test steps.
+3. Add liveness/readiness endpoints, structured logging, and operational notes for backups, migrations, and credential rotation.
+4. Run PostgreSQL integration tests for row locking and database-specific constraints; SQLite does not validate PostgreSQL concurrency behavior.
+5. Select and document the VPS/container platform for Django, PostgreSQL, the MQTT broker, and the adapter. PythonAnywhere is ruled out.
+6. Build the React frontend; mock work can start in parallel, live integration waits for the API contract.
+
+Confirmed scope decisions: CSV exports are included for level 3/admin; each sensor gets its own silence incident after 40 minutes and the incident resolves on that sensor's next valid reading; level 3 has all business permissions (history, exports, device management, threshold editing) by default while account/role management stays admin-only; admins cannot manually close incidents; humidity is stored for history/charts/CSV without incident generation; legacy `Dht11` data will not be imported; data is retained indefinitely without automatic deletion; admins provision accounts through Django admin; Telegram is the V1 channel and native mobile push is V2; the MQTT transport uses a private authenticated broker with a shared V1 device account. PythonAnywhere is ruled out; Django, PostgreSQL, the broker, and the adapter need a VPS/container host that is still to be selected. Production scale still needs an estimate before capacity planning. The full decision register is in [backend-architecture.md](backend-architecture.md#11-decisions-and-confirmed-scope).

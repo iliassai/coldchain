@@ -308,7 +308,7 @@ The sensor may stay simple: it does not need a per-device certificate or a secre
 - **Delivery:** QoS 1, `retain=false`; acknowledge only after the ingestion transaction commits. Duplicates are absorbed by the same idempotency rule as HTTP; reuse with different content is a conflict.
 - **Adapter process:** a dedicated long-running management command (`manage.py mqtt_ingest`) with reconnect/backoff. It parses and validates topic/payload and calls `record_measurement`; it never writes `Measurement`, `Incident`, or legacy `Dht11` rows directly, and never auto-creates a sensor.
 - **Scope:** MQTT is ingest-only. Dashboard, history, CSV, acknowledgements, comments, notifications, and audit remain HTTP API concerns. Remote actuator/LED commands are outside the Cold Chain scope.
-- **Deployment:** PythonAnywhere does not host a general long-running broker/subscriber process. With MQTT required, the broker and adapter need a suitable host (VPS/container) and the deployment target must be revised; the Django web app can still run on PythonAnywhere.
+- **Deployment:** PythonAnywhere is ruled out as the deployment target because it does not host a general long-running broker/subscriber process. Django, PostgreSQL, the broker, and the adapter must run on a VPS or container platform; the concrete platform is still to be selected.
 - **Residual risk:** with a shared device account, one device can publish as another sensor. Accepted for the V1 pedagogical profile on a private broker, documented in [security policy](security-policy.md); per-device credentials/ACLs remove it in V2.
 
 ## 8. Role and permission matrix
@@ -326,7 +326,7 @@ The sensor may stay simple: it does not need a per-device certificate or a secre
 
 Apply authorization on every API operation and object query. Hiding navigation items in the frontend is not authorization. Admin and level 3 are close but not interchangeable; user/role management remains admin-only.
 
-Level 3 users can have two independent, administrator-controlled permissions: manage refrigerator/sensor records and edit temperature thresholds. Neither permission promotes the operator to `ADMIN`, grants user/role management, or grants Django superuser access. Each toggle is evaluated separately by the relevant backend API and admin surface.
+Level 3 users have all business-management permissions by default: manage refrigerator/sensor records and edit temperature thresholds, in addition to history and CSV exports. None of these permissions promotes the operator to `ADMIN`, grants user/role management, or grants Django superuser access. The administrator can perform the same business operations through Django admin for technical support. Each capability is still evaluated separately by the relevant backend API and admin surface.
 
 ## 9. Processing and deployment components
 
@@ -356,15 +356,16 @@ ESP8266/sensor --HTTPS (compat/simulator)----------------> ingestion service
 - **Observability:** structured logs with request/correlation IDs, worker failure visibility, delivery metrics, and alerts for queue backlog or repeated provider failures. Exclude credentials and sensitive tokens from logs.
 - **Operations:** environment-based secrets, HTTPS reverse proxy, backups and restore procedure, database migrations, log retention, and rotation/revocation for sensor and push credentials.
 
-## 10. Suggested implementation order
+## 10. Implementation status and next work
 
-1. **Complete the read API:** refrigerator status, latest readings, bounded measurement history, and filtered measurement/incident CSV exports.
-2. **Complete audit and permissions:** generic audit events and independent level 3 device-management and threshold-editing toggles.
-3. **Complete the API contract:** current-user response, supported human authentication documentation, schema/examples, and seeded local smoke-test data.
-4. **Add the confirmed silent-sensor incident** with a 40-minute timeout, recovery on the next valid reading, and the existing escalation ladder.
-5. **Harden and verify operations:** PostgreSQL concurrency tests, worker/provider recovery checks, health endpoints, structured logging, backup/restore and credential-rotation notes.
-6. **MQTT transport (V1):** add the authenticated broker/adapter that calls the existing ingestion service, with contract tests, topic-identity validation, ACL/TLS configuration, and a deployment target that supports a long-running subscriber.
-7. **Before deployment:** estimate production scale and select/configure the PythonAnywhere database and worker arrangement. Develop locally until the backend completion gate is met.
+The V1 read APIs, audit and N3 permissions, silent-sensor incidents, MQTT ingestion adapter, and filtered CSV exports are implemented. The next work is:
+
+1. Check in an OpenAPI schema or equivalent contract with authentication, request/response, and error examples; add repeatable seeded local data and role-by-role smoke-test steps.
+2. Document the local frontend proxy and CORS/CSRF behavior for the selected web authentication topology.
+3. Add liveness/readiness endpoints, structured logging, and operational notes for backups, migrations, and credential rotation.
+4. Verify concurrency-sensitive behavior and database-specific constraints against PostgreSQL; check worker/provider recovery behavior.
+5. Estimate production scale and select a VPS/container platform for Django, PostgreSQL, the broker, and the long-running adapter. PythonAnywhere is ruled out.
+6. Build the React frontend with mocks in parallel; switch to live integration after the API readiness gate passes.
 
 The core identity, ingestion, temperature incident, operator workflow, and Telegram notification stages above are already implemented. Native push and legacy data import are out of current scope.
 
@@ -376,20 +377,21 @@ The core identity, ingestion, temperature incident, operator workflow, and Teleg
 - Administrators cannot manually close temperature incidents; resolution requires a valid sensor reading.
 - Include sensor-silent incidents: one open incident per sensor after 40 minutes without an accepted reading; resolve on the next valid reading and use the existing operator escalation ladder.
 - Include filtered measurement and incident CSV exports for level 3 and admin.
-- Level 3 users may optionally receive independent per-user permissions for refrigerator/sensor management and threshold editing. Neither grants the `ADMIN` role, user/role management, or superuser access.
+- Level 3 has all business permissions by default: history, CSV exports, refrigerator/sensor management, and threshold editing. These permissions do not grant the `ADMIN` role, user/role management, or superuser access. The administrator can perform the same business operations through Django admin for technical support, but remains read-only on incidents.
 - Store humidity with measurements for history, charts, and measurement CSV exports. Humidity does not create incidents.
 - Do not import legacy `Dht11` rows into the new schema. The project is under development and that historical data is not needed; retain the old database separately until its cleanup is safe.
 - Retain measurement, audit, and notification history indefinitely; do not automatically delete records.
 - Administrators create accounts in Django admin; invitation and password-reset email flows are out of current backend scope.
-- Develop and verify locally first; deploy to PythonAnywhere only after backend completion is confirmed. Reassess production database and capacity against expected scale before deployment.
+- Develop and verify locally first. PythonAnywhere is ruled out as the deployment target because it cannot host the long-running MQTT broker/adapter; select a VPS or container platform after backend completion and reassess database capacity against expected scale.
 - Telegram is the current notification channel. Native push is out of current backend scope.
 - MQTT is the required V1 sensor ingestion transport; HTTP(S) remains the compatibility/simulator path. Both use the same ingestion service. The topic UUID is the sensor identity, validated server-side; the broker is private and authenticated. Per-device credentials and ACLs are the V2 hardening step. The MQTT TP is pedagogical reference material, not the product design.
 - Remote actuator/LED control is outside Cold Chain scope.
 
 ### Still to confirm
 
-- What initial production scale (refrigerators, sensors, users, and measurement volume) should capacity planning target before PythonAnywhere deployment?
-- Can the V1 MQTT profile use a single shared device broker account on a private network, with per-device credentials/ACLs deferred to V2?
-- Which host will run the broker and the long-running adapter, given PythonAnywhere cannot?
+- What initial production scale (refrigerators, sensors, users, and measurement volume) should capacity planning target?
+- Which VPS/container platform will host Django, PostgreSQL, the MQTT broker, and the long-running adapter?
+- Should the audit journal stay admin-only, or be readable by N3 for governance?
+- Should account management stay in Django admin for V1 and move to a dedicated UI in V2?
 
 Role-change behavior and ambiguous Telegram timeouts are implementation policies to document in the backend plan; they do not change the confirmed user-facing scope above.

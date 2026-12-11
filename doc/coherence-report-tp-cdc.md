@@ -60,13 +60,13 @@ The main remaining gap is **not business-logic contradiction**; it is **unfinish
 | **F3** Auto-create incident on out-of-range | `Dhtviews.perform_create` creates/increments an incident | Atomic incident creation/resolution, trigger/resolution measurements, threshold snapshot, single open incident per refrigerator/kind | **Aligned and stronger.** |
 | **F4** Time-based escalation N1 t=0, N2 1 h, N3 2 h, every 20 min; ACK does not stop | Operator cards shown by counter thresholds (`>0`/`>3`/`>6`); no real notifications or scheduler | Implemented in `notification_service.py`; per-recipient notifications, per-notification ACK, reminders, missed, retries, Telegram | **Current project follows the real CDC; TP only approximates the timing at a fixed 20-min cadence.** |
 | **F5** ACK + comment, author/time, ACK does not stop escalation | Flat `op1_ack/comment/saved_at` fields on incident; no identity; overwrites previous validation | `IncidentNotification`, `IncidentAcknowledgement`, `IncidentComment`; recipient-only ACK; comment after ACK; immutable timeline records | **Current design is the correct target interpretation.** |
-| **F6** Incident journal with notifications/ACK/comments | Archive/detail pages showing incident + flat operator fields | Incident list/detail/timeline APIs with notifications, ACK, comments, missed, resolution; role-filtered history | **Aligned; audit still partial.** |
-| **F7** Dashboard with temperature history and date range | Basic latest values + all-data charts, no date range | Current `/dashboard/` is a static development page; read APIs and React UI are planned | **Gap.** |
-| **F8** CSV exports | None | Planned | **Gap.** |
-| **F9** Account/role management | None | Custom user + roles + Django admin; action history not generic yet | **Partial; core identity exists.** |
-| **F10** Append-only traceability of significant actions | None | Incidents/notifications/ACK/comments are historical, but generic audit events for thresholds/accounts are planned | **Partial.** |
-| **F11** Silent sensor after 40 min | None | Scope confirmed; implementation planned | **Gap.** |
-| **Security** Auth, RBAC, encrypted sensor communications | None | Human session/Basic auth, server-side role checks, hashed/revocable sensor credentials; HTTPS outside local dev is planned, not implemented | **Partial; strong direction.** |
+| **F6** Incident journal with notifications/ACK/comments | Archive/detail pages showing incident + flat operator fields | Incident list/detail/timeline APIs with notifications, ACK, comments, missed, resolution; role-filtered history; append-only audit events for significant actions | **Aligned and stronger.** |
+| **F7** Dashboard with temperature history and date range | Basic latest values + all-data charts, no date range | Refrigerator/latest and bounded measurement-history read APIs are implemented; `/dashboard/` remains a static development page and the React UI is planned | **Backend ready; UI gap.** |
+| **F8** CSV exports | None | Filtered measurement and incident CSV exports for N3/admin, with row limits | **Aligned.** |
+| **F9** Account/role management | None | Custom user + roles + Django admin; significant account/role changes are audited | **Implemented via Django admin; dedicated UI deferred.** |
+| **F10** Append-only traceability of significant actions | None | Append-only `AuditEvent` history for refrigerator/sensor/threshold changes, account/role changes, ACK/comments, credential issuance, and incident transitions; admin-only audit API | **Aligned.** |
+| **F11** Silent sensor after 40 min | None | One `SENSOR_SILENT` incident per sensor after 40 minutes without an accepted reading; resolves on the next valid reading | **Aligned.** |
+| **Security** Auth, RBAC, encrypted sensor communications | None | Human session/Basic auth, server-side role checks, hashed/revocable sensor credentials, MQTT topic-UUID validation; HTTPS/TLS deployment and broker hardening remain operational tasks | **Partial; strong direction.** |
 | **Reliability** No received measurement lost; schedule respected | Basic flow, no idempotency/concurrency control | Idempotency, atomic transitions, DB constraints, stored notification intent, retries; SQLite tested, PostgreSQL pending | **Strong backend core; production verification pending.** |
 | **Ergonomics** Desktop + mobile dashboard | Desktop-only basic HTML | Frontend deferred; current page is a development placeholder | **Gap.** |
 
@@ -192,32 +192,31 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 - ACK and comment APIs scoped to the notification recipient.
 - Role restrictions: N1/N2 see open incidents only; N3/admin see history.
 - Admin test simulation with isolated test incidents.
-- 45 Django tests pass; `manage.py check` passes.
+- Refrigerator list/detail and bounded measurement-history read APIs.
+- Stable current-user endpoint and N3/admin business-management APIs.
+- Filtered measurement and incident CSV exports.
+- Append-only audit journal, admin-only audit API, and audited administrative actions.
+- Silent-sensor incidents with recovery on the next valid reading.
+- MQTT ingestion adapter over the shared service with topic-UUID validation.
+- 99 Django tests pass; `manage.py check` passes.
 
 ### 5.2 Partially implemented
 
-- **Traceability:** incidents, notifications, ACK, and comments are historical records, but generic audit events for threshold/account/admin changes are not yet implemented.
-- **Account management:** Django admin supports create/modify/deactivate and roles, but there is no dedicated API/UI or generic action history.
-- **N3 management capabilities:** N3 has history/export authority and is now specified to manage thresholds and equipment (refrigerators/sensors) by default; these management endpoints and permissions are not implemented yet.
-- **Security:** human auth and RBAC are implemented; HTTPS/TLS deployment and rate limiting are still operational tasks.
+- **Account management:** Django admin supports create/modify/deactivate and roles, and significant changes are audited, but there is no dedicated API/UI.
+- **Security:** human auth and RBAC are implemented; HTTPS/TLS deployment, broker authentication, and rate limiting are still operational tasks.
 - **Reliability:** SQLite tests pass; PostgreSQL concurrency verification is pending.
-- **MQTT ingestion (required V1 transport):** not implemented. The `temp/IOT_MQTT` TP is reference material, not a second ingestion path. The adapter needs a private authenticated broker, topic-UUID validation, a stable payload contract, and a subscriber that calls the existing ingestion service.
+- **MQTT operations:** the adapter and topic contract are implemented, but the private broker configuration, TLS profile, and long-running deployment remain to be provisioned.
+- **API contract:** the endpoints exist and are tested, but the OpenAPI schema/examples and seeded role-based smoke-test data are not checked in yet.
 
 ### 5.3 Not implemented / planned
 
-- Refrigerator list/detail read API.
-- Latest measurement and bounded measurement history APIs.
-- Dashboard summary API.
-- CSV exports for measurements and incidents.
-- Generic append-only audit events.
-- Silent-sensor incidents after 40 minutes.
-- Current-user endpoint and OpenAPI/API contract.
+- Dashboard summary API (only if the frontend needs a dedicated aggregate endpoint).
+- OpenAPI schema and seeded role-based smoke-test data.
 - React web frontend and date-range dashboard.
 - Mobile push notifications (V2).
 - Health/readiness endpoints and production observability.
 - PostgreSQL integration tests.
-- Deployment to PythonAnywhere.
-- MQTT broker and ingestion adapter (required V1 sensor transport).
+- Deployment to a VPS/container host (PythonAnywhere ruled out).
 
 ---
 
@@ -225,22 +224,19 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 
 ### P0 — required for CDC compliance
 
-1. Refrigerator and measurement read APIs.
-2. Dashboard/history with date-range filtering.
-3. CSV exports for measurements and incidents.
-4. Generic append-only audit events.
-5. Silent-sensor incident at 40 minutes.
-6. Current-user endpoint and checked-in API contract.
-7. Frontend web dashboard.
-8. MQTT adapter with topic-UUID identity and a private authenticated broker, reusing the ingestion service.
+1. Frontend web dashboard and date-range history UI (backend read APIs are ready).
+2. Checked-in OpenAPI contract/examples and seeded role-based smoke-test data.
+3. Private authenticated MQTT broker/TLS configuration and the long-running adapter deployment.
+4. HTTPS/TLS deployment and secrets management.
+
+The backend items previously in this list — read APIs, CSV exports, audit events, silent-sensor incidents, current-user endpoint, N3 management, and the MQTT adapter — are implemented.
 
 ### P1 — required before production
 
-1. N3 management capabilities for equipment/threshold management.
-2. HTTPS/TLS deployment and secrets management.
-3. PostgreSQL concurrency and constraint verification.
-4. Health/readiness endpoints and structured logging.
-5. Backup/restore and credential-rotation procedures.
+1. PostgreSQL concurrency and constraint verification.
+2. Health/readiness endpoints and structured logging.
+3. Backup/restore and credential-rotation procedures.
+4. Hosting selection (VPS/container, not PythonAnywhere) and capacity planning.
 
 ### P2 — evolution
 
@@ -253,11 +249,11 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 
 ## 7. Risks / notable observations
 
-1. **Notification channel gap:** the CDC recommends a mobile app with Telegram as fallback. Our V1 uses Telegram only. This is a reasonable feasibility decision but must be explicitly validated with the professor.
+1. **Notification channel decision:** the CDC recommends a mobile app with Telegram as fallback. V1 uses Telegram only; native mobile push is deferred to V2. This decision is accepted and recorded, not a CDC contradiction.
 2. **Exact acceptance test at t=80:** the scheduler logic produces 5 N1 notifications and 2 N2 notifications by t=80, but the current test suite does not assert that exact single scenario end-to-end. Add a dedicated acceptance test.
-3. **Audit gap:** the incident timeline is good, but the CDC's F10 is broader (threshold changes, account changes, logins, notifications). Generic audit events are still needed.
-4. **Dashboard gap:** the current `/dashboard/` is a static development page. The CDC's F7 is not yet demonstrable through the product UI.
-5. **Silent sensor gap:** F11 is confirmed in scope but not implemented.
+3. **Audit coverage:** generic append-only audit events now cover threshold, equipment, account/role, ACK/comment, credential, and incident transitions. Logins and notification delivery attempts are not audited; delivery state is persisted on notification rows.
+4. **Dashboard gap:** the current `/dashboard/` is a static development page. The CDC's F7 is not yet demonstrable through the product UI, although the backing read APIs exist.
+5. **Silent sensor detection timing:** F11 is implemented and covered by tests, but production detection depends on running `manage.py detect_silent_sensors` on a schedule.
 6. **Device-side loss:** the firmware retries pending readings, but a not-yet-accepted reading is not persisted across a board reboot. The CDC says no received measurement should be lost; server-side persistence is satisfied, but device-side durability is a documented limitation.
 7. **Legacy data:** old `Dht11` measurements are deliberately not imported. This is a documented scope decision, not a CDC contradiction.
 8. **Security history:** the README notes secrets existed in an old Git commit. They must be revoked/rotated and history cleaned before publishing.

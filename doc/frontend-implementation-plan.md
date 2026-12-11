@@ -1,6 +1,6 @@
 # Frontend implementation plan
 
-**Status:** Deferred. Complete the backend roadmap before starting mock UI work or real API integration. Real API integration also waits for [the readiness gate](frontend-readiness.md).
+**Status:** Mock-first frontend work may start in parallel using typed fixtures. Live API integration waits for [the readiness gate](frontend-readiness.md). Use [frontend-kickstart.md](frontend-kickstart.md) for the CDC summary, screens, API shapes, and mock fixtures.
 **Target:** React + TypeScript + Vite + shadcn/ui.
 **Frontend branch:** `feat/cold-chain-frontend-v1`, created from the current backend branch for mock UI work; merge/rebase the API-ready backend before live integration.
 

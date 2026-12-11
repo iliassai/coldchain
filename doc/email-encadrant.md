@@ -12,13 +12,14 @@ Vous trouverez ci-joint une **version courte (quelques pages)** de notre proposi
 
 Nous avons déjà un prototype backend qui couvre le cœur métier : ingestion des mesures, détection des incidents, escalade N1/N2/N3, accusés de réception et commentaires. L'adaptateur MQTT, le dashboard, les exports CSV, l'audit et la détection de capteur muet sont planifiés.
 
-Nous aimerions avoir votre avis sur quelques points en particulier :
+Nous aimerions vous présenter et valider les arbitrages retenus pour la V1 :
 
-- Telegram comme canal de notification en V1, avec l'application mobile en V2 ;
-- la règle du capteur muet après 40 minutes sans mesure ;
-- les droits du N3 sur les seuils et les équipements, avec un administrateur en lecture seule sur les incidents ;
-- l'accès au journal d'audit ;
-- le transport MQTT comme mode d'ingestion V1 du capteur : topic portant l'UUID du capteur, broker privé et authentifié, compte capteur partagé accepté en V1 puis credentials par capteur en V2.
+- Telegram comme canal de notification en V1, l'application mobile étant reportée en V2 ;
+- la règle du capteur muet après 40 minutes sans mesure, résolu à la prochaine mesure valide ;
+- l'opérateur N3 (OP3) qui reçoit toutes les permissions métier — historiques, exports, seuils, équipements — sans gestion des comptes ;
+- l'administrateur (Django admin) qui conserve les comptes, rôles et l'assistance technique, en lecture seule sur les incidents ;
+- le transport MQTT comme ingestion V1 : topic portant l'UUID du capteur, broker privé et authentifié, compte partagé accepté (la sécurité par capteur est volontairement faible en V1) ;
+- l'accès au journal d'audit et le choix de l'hébergement hors PythonAnywhere, encore à définir.
 
 Seriez-vous disponible pour un échange rapide cette semaine ou la semaine prochaine ? Nous pouvons aussi répondre par écrit si vous préférez.
 

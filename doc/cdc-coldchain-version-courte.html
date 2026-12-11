@@ -230,7 +230,7 @@ em { color: #475569; }
   <p class="subtitle">Supervision de la chaîne du froid, détection d'incidents et gestion des alertes</p>
   <p class="badge">Version courte · Proposition à valider</p>
   <div class="meta">
-    <span>Version 1.2</span>
+    <span>Version 1.3</span>
     <span>10 décembre 2026</span>
     <span>Équipe Cold Chain</span>
   </div>
@@ -252,7 +252,7 @@ em { color: #475569; }
 <li>Exporter les mesures et les incidents en CSV.</li>
 <li>Gérer les comptes, les rôles et les droits.</li>
 <li>Tracer les actions significatives dans un journal d'audit.</li>
-<li>Détecter un capteur muet après 40 minutes sans mesure <em>(règle à confirmer)</em>.</li>
+<li>Détecter un capteur muet après 40 minutes sans mesure.</li>
 </ul>
 <hr />
 <h2>3. Acteurs et droits</h2>
@@ -334,10 +334,10 @@ em { color: #475569; }
 </table>
 <p><strong>En résumé :</strong></p>
 <ul>
-<li><strong>Administrateur</strong> — profil IT : comptes, rôles, assistance technique sur l'infrastructure. Il supervise en lecture seule et ne traite pas les incidents.</li>
+<li><strong>Administrateur</strong> — profil IT : comptes, rôles, assistance technique via Django admin. Il supervise en lecture seule et ne traite pas les incidents.</li>
 <li><strong>N1</strong> — premier niveau d'intervention, notifié dès l'ouverture.</li>
 <li><strong>N2</strong> — responsable intermédiaire, notifié après 1 heure.</li>
-<li><strong>N3</strong> — responsable métier : historiques, exports, seuils et équipements. Il ne gère pas les comptes.</li>
+<li><strong>N3</strong> — responsable métier : toutes les permissions métier (historiques, exports, seuils et équipements). Il ne gère pas les comptes.</li>
 </ul>
 <hr />
 <h2>4. Règles métier essentielles</h2>
@@ -396,7 +396,7 @@ Mesure dans la plage  →  Incident résolu
 <li>Chaque mesure porte une clé d'idempotence : un rejeu ne crée pas de doublon.</li>
 <li>Les dates de mesure et de réception sont conservées.</li>
 <li>Une mesure ancienne reste dans l'historique mais ne pilote pas l'état courant.</li>
-<li>Un capteur muet depuis 40 minutes ouvre un incident de silence <em>(à confirmer)</em>.</li>
+<li>Un capteur muet depuis 40 minutes ouvre un incident de silence.</li>
 </ul>
 <hr />
 <h2>5. Exigences fonctionnelles</h2>
@@ -473,7 +473,7 @@ Mesure dans la plage  →  Incident résolu
 <tr>
 <td>F11</td>
 <td>Capteur muet</td>
-<td style="text-align: center;">Should</td>
+<td style="text-align: center;">Must</td>
 <td>Incident après 40 min sans mesure.</td>
 </tr>
 </tbody>
@@ -508,31 +508,36 @@ Mesure dans la plage  →  Incident résolu
 <li>Exports CSV.</li>
 <li>Journal d'audit générique.</li>
 <li>Incident de capteur muet.</li>
-<li>Droits de gestion du N3.</li>
+<li>Permissions métier du N3 (seuils, équipements, historique, exports).</li>
 <li>Adaptateur MQTT V1 (transport requis, non implémenté).</li>
-<li>Vérification PostgreSQL, déploiement et documentation finale.</li>
+<li>Vérification PostgreSQL, choix de l'hébergement hors PythonAnywhere et documentation finale.</li>
 </ul>
 <hr />
-<h2>8. Points à valider ensemble</h2>
+<h2>8. Décisions actées et points ouverts</h2>
+<p><strong>Acté le 11 décembre 2026 :</strong></p>
+<ul>
+<li>Telegram en V1 ; application mobile native en V2.</li>
+<li>Incident de capteur muet après 40 minutes, résolu à la prochaine mesure valide.</li>
+<li>N3 : toutes les permissions métier (seuils, équipements, historique, exports), sans gestion des comptes.</li>
+<li>Administrateur : comptes, rôles et assistance technique via Django admin ; lecture seule sur les incidents.</li>
+<li>MQTT V1 : broker privé et authentifié, UUID du capteur validé côté serveur, compte partagé accepté ; credentials par capteur en V2.</li>
+<li>Hébergement : PythonAnywhere écarté, cible VPS ou conteneur à choisir.</li>
+</ul>
+<p><strong>Encore à préciser :</strong></p>
 <ol>
-<li><strong>Canal de notification</strong> — Telegram en V1, application mobile en V2 ?</li>
-<li><strong>Capteur muet</strong> — confirmer l'incident après 40 minutes sans mesure.</li>
-<li><strong>Droits du N3</strong> — seuils et équipements par défaut, sans gestion des comptes.</li>
-<li><strong>Rôle administrateur</strong> — lecture seule sur les incidents, gestion des comptes et assistance technique.</li>
 <li><strong>Audit</strong> — administrateur uniquement, ou lecture également pour le N3 ?</li>
-<li><strong>Gestion des comptes</strong> — administration Django en V1, interface dédiée ensuite.</li>
+<li><strong>Gestion des comptes</strong> — administration Django en V1, interface dédiée en V2 ?</li>
 <li><strong>Volumes et conservation</strong> — nombre de réfrigérateurs, capteurs, utilisateurs ; conservation indéfinie sans purge.</li>
-<li><strong>Temps réel</strong> — polling périodique suffisant pour la V1, sans WebSocket.</li>
-<li><strong>Profil de sécurité MQTT</strong> — broker privé et authentifié avec un compte capteur partagé en V1, puis credentials par capteur et ACL par topic en V2 : ce compromis convient-il ?</li>
+<li><strong>Temps réel</strong> — polling périodique suffisant pour la V1, sans WebSocket ?</li>
+<li><strong>Hébergement</strong> — plateforme et dimensionnement concrets.</li>
 </ol>
 <hr />
 <h2>9. Prochaines étapes</h2>
 <ol>
-<li>Valider ce cahier des charges et les points ci-dessus.</li>
-<li>Finaliser la conception (architecture, modèle de données, maquettes, API).</li>
-<li>Compléter le backend : lecture, dashboard, CSV, audit, capteur muet, droits N3.</li>
-<li>Développer l'interface web et intégrer le capteur réel.</li>
-<li>Tester de bout en bout, déployer et préparer la démonstration.</li>
+<li>Valider ce cahier des charges et les points ouverts ci-dessus.</li>
+<li>Compléter le backend : lecture, dashboard, CSV, audit, capteur muet, permissions N3.</li>
+<li>Implémenter l'adaptateur MQTT V1 et le frontend React.</li>
+<li>Tester de bout en bout, choisir l'hébergement, déployer et préparer la démonstration.</li>
 </ol>
 <hr />
 <h2>Validation</h2>

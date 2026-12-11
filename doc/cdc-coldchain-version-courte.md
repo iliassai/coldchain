@@ -2,7 +2,7 @@
 
 **Version courte — proposition à valider**
 
-**Version :** 1.2 · **Date :** 10 décembre 2026 · **Équipe :** Cold Chain
+**Version :** 1.3 · **Date :** 11 décembre 2026 · **Équipe :** Cold Chain
 **Document détaillé :** `doc/cahier-des-charges-coldchain-v1.md`
 
 ---
@@ -28,7 +28,7 @@ L'objectif est simple : **ne jamais laisser une dérive de température passer i
 - Exporter les mesures et les incidents en CSV.
 - Gérer les comptes, les rôles et les droits.
 - Tracer les actions significatives dans un journal d'audit.
-- Détecter un capteur muet après 40 minutes sans mesure *(règle à confirmer)*.
+- Détecter un capteur muet après 40 minutes sans mesure.
 
 ---
 
@@ -48,10 +48,10 @@ L'objectif est simple : **ne jamais laisser une dérive de température passer i
 
 **En résumé :**
 
-- **Administrateur** — profil IT : comptes, rôles, assistance technique sur l'infrastructure. Il supervise en lecture seule et ne traite pas les incidents.
+- **Administrateur** — profil IT : comptes, rôles, assistance technique via Django admin. Il supervise en lecture seule et ne traite pas les incidents.
 - **N1** — premier niveau d'intervention, notifié dès l'ouverture.
 - **N2** — responsable intermédiaire, notifié après 1 heure.
-- **N3** — responsable métier : historiques, exports, seuils et équipements. Il ne gère pas les comptes.
+- **N3** — responsable métier : toutes les permissions métier (historiques, exports, seuils et équipements). Il ne gère pas les comptes.
 
 ---
 
@@ -98,7 +98,7 @@ L'accusé de réception n'arrête ni les rappels ni l'escalade. Si l'ordonnanceu
 - Chaque mesure porte une clé d'idempotence : un rejeu ne crée pas de doublon.
 - Les dates de mesure et de réception sont conservées.
 - Une mesure ancienne reste dans l'historique mais ne pilote pas l'état courant.
-- Un capteur muet depuis 40 minutes ouvre un incident de silence *(à confirmer)*.
+- Un capteur muet depuis 40 minutes ouvre un incident de silence.
 
 ---
 
@@ -116,7 +116,7 @@ L'accusé de réception n'arrête ni les rappels ni l'escalade. Si l'ordonnanceu
 | F8 | Export CSV | Must | Mesures et incidents filtrés. |
 | F9 | Comptes | Must | Création, modification, désactivation et rôles. |
 | F10 | Audit | Must | Journal append-only des actions significatives. |
-| F11 | Capteur muet | Should | Incident après 40 min sans mesure. |
+| F11 | Capteur muet | Must | Incident après 40 min sans mesure. |
 
 ---
 
@@ -151,33 +151,39 @@ L'accusé de réception n'arrête ni les rappels ni l'escalade. Si l'ordonnanceu
 - Exports CSV.
 - Journal d'audit générique.
 - Incident de capteur muet.
-- Droits de gestion du N3.
+- Permissions métier du N3 (seuils, équipements, historique, exports).
 - Adaptateur MQTT V1 (transport requis, non implémenté).
-- Vérification PostgreSQL, déploiement et documentation finale.
+- Vérification PostgreSQL, choix de l'hébergement hors PythonAnywhere et documentation finale.
 
 ---
 
-## 8. Points à valider ensemble
+## 8. Décisions actées et points ouverts
 
-1. **Canal de notification** — Telegram en V1, application mobile en V2 ?
-2. **Capteur muet** — confirmer l'incident après 40 minutes sans mesure.
-3. **Droits du N3** — seuils et équipements par défaut, sans gestion des comptes.
-4. **Rôle administrateur** — lecture seule sur les incidents, gestion des comptes et assistance technique.
-5. **Audit** — administrateur uniquement, ou lecture également pour le N3 ?
-6. **Gestion des comptes** — administration Django en V1, interface dédiée ensuite.
-7. **Volumes et conservation** — nombre de réfrigérateurs, capteurs, utilisateurs ; conservation indéfinie sans purge.
-8. **Temps réel** — polling périodique suffisant pour la V1, sans WebSocket.
-9. **Profil de sécurité MQTT** — broker privé et authentifié avec un compte capteur partagé en V1, puis credentials par capteur et ACL par topic en V2 : ce compromis convient-il ?
+**Acté le 11 décembre 2026 :**
+
+- Telegram en V1 ; application mobile native en V2.
+- Incident de capteur muet après 40 minutes, résolu à la prochaine mesure valide.
+- N3 : toutes les permissions métier (seuils, équipements, historique, exports), sans gestion des comptes.
+- Administrateur : comptes, rôles et assistance technique via Django admin ; lecture seule sur les incidents.
+- MQTT V1 : broker privé et authentifié, UUID du capteur validé côté serveur, compte partagé accepté ; credentials par capteur en V2.
+- Hébergement : PythonAnywhere écarté, cible VPS ou conteneur à choisir.
+
+**Encore à préciser :**
+
+1. **Audit** — administrateur uniquement, ou lecture également pour le N3 ?
+2. **Gestion des comptes** — administration Django en V1, interface dédiée en V2 ?
+3. **Volumes et conservation** — nombre de réfrigérateurs, capteurs, utilisateurs ; conservation indéfinie sans purge.
+4. **Temps réel** — polling périodique suffisant pour la V1, sans WebSocket ?
+5. **Hébergement** — plateforme et dimensionnement concrets.
 
 ---
 
 ## 9. Prochaines étapes
 
-1. Valider ce cahier des charges et les points ci-dessus.
-2. Finaliser la conception (architecture, modèle de données, maquettes, API).
-3. Compléter le backend : lecture, dashboard, CSV, audit, capteur muet, droits N3.
-4. Développer l'interface web et intégrer le capteur réel.
-5. Tester de bout en bout, déployer et préparer la démonstration.
+1. Valider ce cahier des charges et les points ouverts ci-dessus.
+2. Compléter le backend : lecture, dashboard, CSV, audit, capteur muet, permissions N3.
+3. Implémenter l'adaptateur MQTT V1 et le frontend React.
+4. Tester de bout en bout, choisir l'hébergement, déployer et préparer la démonstration.
 
 ---
 

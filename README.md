@@ -18,6 +18,19 @@ DHT11 → ESP8266/NodeMCU → Wi-Fi → broker MQTT → adaptateur → API Djang
 
 > `temp/IOT_MQTT/` et `temp/esp8266_dht_led.ino` sont le TP MQTT fourni par l'encadrant. Ils servent de référence pédagogique. MQTT est le transport V1 du capteur : l'UUID du topic identifie le capteur, mais le broker doit être privé et authentifié, et l'adaptateur doit réutiliser le même service métier (identité, idempotence, seuils, incidents) sans écrire directement dans les modèles. Le compte capteur partagé est accepté en V1 ; les credentials par capteur et les ACL par topic sont l'évolution V2. La commande de LED du TP est hors périmètre. Voir `doc/security-policy.md`.
 
+## Documentation de projet
+
+- `doc/cahier-des-charges-coldchain-v1.md` — cahier des charges détaillé (v1.3).
+- `doc/cdc-coldchain-version-courte.md` / `.pdf` — version courte destinée à l'encadrant.
+- `doc/progress.md` — état vérifié et prochaines tâches backend.
+- `doc/next-session-backend.md` — passation pour la prochaine session de code Python (API de lecture en premier).
+- `doc/frontend-kickstart.md` — démarrage du frontend React/mock (CDC expliqué, écrans, formes d'API, fixtures).
+- `doc/security-policy.md` — modèle de confiance MQTT et risques acceptés.
+- `doc/backend-architecture.md`, `doc/backend-implementation-plan.md` — architecture et plan backend.
+- `doc/frontend-readiness.md`, `doc/frontend-implementation-plan.md` — portée frontend.
+
+Le backend V1 est complété : API de lecture, adaptateur MQTT, exports CSV, audit append-only, incidents de capteur muet et permissions métier N3. Il reste le contrat OpenAPI et les jeux de données de smoke-test, la vérification PostgreSQL et le choix de l'hébergement. Le frontend peut démarrer en parallèle avec des données simulées, puis basculer sur l'API réelle.
+
 ## Prérequis sous Linux
 
 - Git

@@ -6,7 +6,7 @@
 
 ## Short answer
 
-The backend already provides authenticated human access, role-filtered incident list/detail/timeline APIs, and notification acknowledgement/comment actions. It is **not yet ready for real frontend integration**: it lacks refrigerator/latest-reading and measurement-history read APIs, a stable current-user endpoint, and a checked-in API contract. Backend completion is the current project priority; frontend work is deferred until then.
+The backend now provides authenticated human access, role-filtered incident list/detail/timeline APIs, notification acknowledgement/comment actions, refrigerator list/detail with latest readings and effective thresholds, bounded measurement history, and a stable current-user endpoint. It is **not yet ready for live frontend integration** because the checked-in API contract/examples and seeded role-based smoke-test data are still missing. Mock UI work can start in parallel.
 
 The frontend can switch from mocks to the real backend once all readiness checks below pass. It does not need to wait for mobile push or notification escalation.
 
@@ -15,27 +15,27 @@ The frontend can switch from mocks to the real backend once all readiness checks
 ### 1. Human identity and authorization contract
 
 - A browser login/session flow is implemented and tested. Decide whether the React web app uses Django session + CSRF (recommended for a same-site web app) or a token flow before integration.
-- `GET /api/v1/users/me/` returns a stable user ID, role, and the fields the UI needs.
-- Role permissions are enforced server-side and documented. At minimum, level 1/2 must not gain level 3 history/export capabilities through direct API calls.
-- CORS/CSRF and local-development proxy behavior are documented for the chosen deployment topology.
+- [x] `GET /api/v1/users/me/` returns a stable user ID, role, and the fields the UI needs.
+- [x] Role permissions are enforced server-side and documented. Level 1/2 cannot gain level 3 history/export capabilities through direct API calls.
+- [ ] CORS/CSRF and local-development proxy behavior are documented for the chosen deployment topology.
 
 ### 2. Read contracts needed by the first operator UI
 
-- Refrigerator list/detail returns identity, active state, effective threshold, latest temperature/humidity, and last-seen age.
-- Measurement history is filterable by refrigerator and bounded date range, with stable ordering and pagination or an explicit chart-series response.
-- Incident list/detail/timeline responses and state/status fields are implemented.
-- Acknowledgement and comment writes have stable request/response shapes and permission behavior.
-- Threshold and user-management APIs are defined separately if those screens are in the first web scope; Django admin can remain the initial system-management UI.
+- [x] Refrigerator list/detail returns identity, active state, effective threshold, latest temperature/humidity, and last-seen age.
+- [x] Measurement history is filterable by refrigerator and bounded date range, with stable ordering and pagination or an explicit chart-series response.
+- [x] Incident list/detail/timeline responses and state/status fields are implemented.
+- [x] Acknowledgement and comment writes have stable request/response shapes and permission behavior.
+- [x] Threshold and refrigerator/sensor management APIs exist for N3/admin; account/role management remains in Django admin.
 
 The endpoint names should follow `backend-architecture.md` unless a reviewed API contract updates that document. Avoid building a frontend against endpoint names inferred from Django admin routes.
 
 ### 3. Contract and developer experience
 
-- API remains under `/api/v1/`; errors, timestamps, pagination, and filtering behavior are documented consistently.
-- An OpenAPI schema or equivalent checked-in API contract includes request/response examples for login, current user, monitoring, incidents, acknowledgement, and comments.
-- Local setup provides a fresh database, seeded refrigerator/sensor/threshold, and test accounts for every role without real credentials.
-- Backend API tests cover happy paths and permission failures. The schema/contract check runs in CI or is included in the merge checklist.
-- The frontend can run against the local API through a documented Vite proxy or same-origin dev setup.
+- [x] API remains under `/api/v1/`; errors, timestamps, pagination, and filtering behavior are consistent across endpoints.
+- [ ] An OpenAPI schema or equivalent checked-in API contract includes request/response examples for login, current user, monitoring, incidents, acknowledgement, and comments.
+- [ ] Local setup provides a fresh database, seeded refrigerator/sensor/threshold, and test accounts for every role without real credentials.
+- [x] Backend API tests cover happy paths and permission failures.
+- [ ] The frontend can run against the local API through a documented Vite proxy or same-origin dev setup.
 
 ## Gate decision
 
@@ -45,4 +45,6 @@ First frontend integration slice after readiness: sign in, show current operator
 
 ## Current gate status
 
-**NOT READY for real API integration.** Incident lifecycle, role permissions, and notification actions are implemented. Backend work remains: refrigerator and measurement read APIs, current-user/auth contract, and API schema/examples. Per the current project direction, complete the backend roadmap before starting frontend implementation or integration.
+**NOT READY for live API integration, but close.** Incident lifecycle, role permissions, notification actions, current user, refrigerator/latest readings, measurement history, CSV exports, audit, silent sensors, and N3 management APIs are implemented. Remaining gate items: the checked-in API schema/examples, seeded smoke-test data, and the documented CORS/CSRF/proxy topology.
+
+Mock-first frontend work **may start now** using typed fixtures. Use [`frontend-kickstart.md`](frontend-kickstart.md) for the CDC summary, screens, API shapes, and mock data. The mock implementation must stay behind the `ApiClient` interface so live integration is a swap, not a rewrite.
