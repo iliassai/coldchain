@@ -51,6 +51,7 @@ INSTALLED_APPS = [
 
 AUTH_USER_MODEL = "accounts.User"
 SENSOR_MAX_FUTURE_SKEW_SECONDS = int(os.environ.get("SENSOR_MAX_FUTURE_SKEW_SECONDS", "300"))
+EXPORT_MAX_ROWS = int(os.environ.get("EXPORT_MAX_ROWS", "100000"))
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",

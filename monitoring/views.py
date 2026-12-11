@@ -1,7 +1,9 @@
 from uuid import UUID
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Q
+from django.http import StreamingHttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_datetime
 from django.utils import timezone
@@ -14,6 +16,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from .authentication import SensorCredentialAuthentication
+from .exports import (
+    INCIDENT_HEADER,
+    MEASUREMENT_HEADER,
+    csv_stream,
+    incident_rows,
+    measurement_rows,
+)
 from .permissions import IsSensorCredential
 from .serializers import (
     IncidentAcknowledgementSerializer,
@@ -111,6 +120,46 @@ def _query_datetime(request, name):
     if timezone.is_naive(value):
         raise ValidationError({name: "Datetime must include a timezone."})
     return value
+
+
+def _query_datetime_range(request):
+    after = _query_datetime(request, "from")
+    before = _query_datetime(request, "to")
+    if after and before and after > before:
+        raise ValidationError({"from": "Must be earlier than or equal to 'to'."})
+    return after, before
+
+
+def _query_uuid(request, name):
+    raw = request.query_params.get(name)
+    if not raw:
+        return None
+    try:
+        return UUID(raw)
+    except ValueError:
+        raise ValidationError({name: "Use a UUID."}) from None
+
+
+def _query_choice(request, name, choices):
+    raw = request.query_params.get(name)
+    if not raw:
+        return None
+    if raw not in choices:
+        raise ValidationError({name: f"Choose one of: {', '.join(choices)}."})
+    return raw
+
+
+def _export_filename(prefix):
+    return f"{prefix}-{timezone.now().strftime('%Y%m%dT%H%M%SZ')}.csv"
+
+
+def _guard_export_size(queryset):
+    limit = getattr(settings, "EXPORT_MAX_ROWS", 100000)
+    if queryset[limit:limit + 1].exists():
+        raise ValidationError(
+            f"Export is too large; narrow the filters (maximum {limit} rows)."
+        )
+    return queryset[:limit]
 
 
 class IncidentListView(HumanOperatorAPIView):
@@ -396,3 +445,76 @@ class RefrigeratorMeasurementHistoryView(HumanOperatorAPIView):
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
         return paginator.get_paginated_response(MeasurementHistorySerializer(page, many=True).data)
+
+
+class MeasurementExportView(HumanOperatorAPIView):
+    def get(self, request):
+        if not _may_view_history(request.user):
+            raise PermissionDenied("Your role cannot export measurement history.")
+
+        include_test = _include_test_data(request)
+        refrigerator_id = _query_uuid(request, "refrigerator")
+        sensor_id = _query_uuid(request, "sensor")
+        measured_after, measured_before = _query_datetime_range(request)
+
+        queryset = Measurement.objects.select_related("sensor__refrigerator").order_by(
+            "measured_at", "received_at"
+        )
+        if not include_test:
+            queryset = queryset.filter(is_test=False)
+        if refrigerator_id:
+            queryset = queryset.filter(sensor__refrigerator_id=refrigerator_id)
+        if sensor_id:
+            queryset = queryset.filter(sensor_id=sensor_id)
+        if measured_after:
+            queryset = queryset.filter(measured_at__gte=measured_after)
+        if measured_before:
+            queryset = queryset.filter(measured_at__lte=measured_before)
+        queryset = _guard_export_size(queryset)
+
+        response = StreamingHttpResponse(
+            csv_stream(MEASUREMENT_HEADER, measurement_rows(queryset)),
+            content_type="text/csv; charset=utf-8",
+        )
+        response["Content-Disposition"] = f'attachment; filename="{_export_filename("measurements")}"'
+        return response
+
+
+class IncidentExportView(HumanOperatorAPIView):
+    def get(self, request):
+        if not _may_view_history(request.user):
+            raise PermissionDenied("Your role cannot export incident history.")
+
+        include_test = _include_test_data(request)
+        refrigerator_id = _query_uuid(request, "refrigerator")
+        status_filter = _query_choice(request, "status", Incident.Status.values)
+        kind = _query_choice(request, "kind", Incident.Kind.values)
+        started_after, started_before = _query_datetime_range(request)
+
+        queryset = Incident.objects.select_related(
+            "refrigerator",
+            "sensor",
+            "trigger_measurement",
+            "resolution_measurement",
+            "threshold_policy",
+        ).order_by("started_at")
+        if not include_test:
+            queryset = queryset.filter(is_test=False)
+        if refrigerator_id:
+            queryset = queryset.filter(refrigerator_id=refrigerator_id)
+        if status_filter:
+            queryset = queryset.filter(status=status_filter)
+        if kind:
+            queryset = queryset.filter(kind=kind)
+        if started_after:
+            queryset = queryset.filter(started_at__gte=started_after)
+        if started_before:
+            queryset = queryset.filter(started_at__lte=started_before)
+        queryset = _guard_export_size(queryset)
+
+        response = StreamingHttpResponse(
+            csv_stream(INCIDENT_HEADER, incident_rows(queryset)),
+            content_type="text/csv; charset=utf-8",
+        )
+        response["Content-Disposition"] = f'attachment; filename="{_export_filename("incidents")}"'
+        return response

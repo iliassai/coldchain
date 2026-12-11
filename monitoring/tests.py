@@ -1,5 +1,7 @@
+import csv
 from datetime import timedelta
 from decimal import Decimal
+import io
 import json
 import uuid
 from unittest.mock import Mock
@@ -23,6 +25,7 @@ from .models import (
     SensorCredential,
     ThresholdPolicy,
 )
+from .exports import INCIDENT_HEADER, MEASUREMENT_HEADER
 from .mqtt import MqttConfig, handle_message
 from .notification_service import _notification_text, dispatch_incident_notifications
 from .services import record_measurement
@@ -1267,3 +1270,209 @@ class MqttConfigTests(TestCase):
         self.assertTrue(config.use_tls)
         self.assertEqual(config.topic_prefix, "lab/mqtt")
         self.assertEqual(config.subscription_topic, "lab/mqtt/sensors/+/measurements")
+
+
+class CsvExportTests(MonitoringFactoryMixin, TestCase):
+    def setUp(self):
+        self.fridge, self.sensor, self.policy = self.make_sensor()
+        self.client = APIClient()
+        self.base = (timezone.now() - timedelta(hours=3)).replace(microsecond=0)
+
+    def authenticate(self, role, *, email=None):
+        user = get_user_model().objects.create_user(
+            email or f"{role.lower()}-export@example.com", "test-password", role=role
+        )
+        self.client.force_authenticate(user=user)
+        return user
+
+    def make_measurement(self, sensor, external_id, temperature, measured_at, *, is_test=False):
+        return Measurement.objects.create(
+            sensor=sensor,
+            threshold_policy=self.policy,
+            external_id=external_id,
+            temperature=temperature,
+            humidity=50,
+            measured_at=measured_at,
+            is_test=is_test,
+            test_run_id=uuid.uuid4() if is_test else None,
+        )
+
+    def make_incident(self, external_id, state, *, started_at, fridge=None, sensor=None, is_test=False):
+        fridge = fridge or self.fridge
+        sensor = sensor or self.sensor
+        trigger = self.make_measurement(sensor, external_id, Decimal("9.00"), started_at, is_test=is_test)
+        resolution = None
+        resolved_at = None
+        if state == Incident.Status.RESOLVED:
+            resolved_at = started_at + timedelta(minutes=5)
+            resolution = self.make_measurement(
+                sensor, f"{external_id}-resolution", Decimal("4.00"), resolved_at, is_test=is_test
+            )
+        return Incident.objects.create(
+            refrigerator=fridge,
+            sensor=sensor,
+            status=state,
+            started_at=started_at,
+            resolved_at=resolved_at,
+            trigger_measurement=trigger,
+            resolution_measurement=resolution,
+            threshold_policy=self.policy,
+            is_test=is_test,
+        )
+
+    def read_csv(self, response):
+        self.assertEqual(response.status_code, 200)
+        content = b"".join(response.streaming_content).decode("utf-8")
+        return list(csv.reader(io.StringIO(content)))
+
+    def test_exports_are_limited_to_level_three_and_admin(self):
+        for role in ("OPERATOR_1", "OPERATOR_2"):
+            with self.subTest(role=role):
+                self.authenticate(role)
+                self.assertEqual(
+                    self.client.get("/api/v1/exports/measurements.csv").status_code, 403
+                )
+                self.assertEqual(self.client.get("/api/v1/exports/incidents.csv").status_code, 403)
+                self.client.force_authenticate(user=None)
+
+        for role in ("OPERATOR_3", "ADMIN"):
+            with self.subTest(role=role):
+                self.authenticate(role, email=f"{role.lower()}-allowed@example.com")
+                for url in ("/api/v1/exports/measurements.csv", "/api/v1/exports/incidents.csv"):
+                    response = self.client.get(url)
+                    self.assertEqual(response.status_code, 200)
+                    self.assertTrue(response["Content-Type"].startswith("text/csv"))
+                    self.assertIn("attachment;", response["Content-Disposition"])
+                    b"".join(response.streaming_content)
+                self.client.force_authenticate(user=None)
+
+    def test_measurement_export_honours_filters_and_headers(self):
+        other_fridge = Refrigerator.objects.create(name="Other room")
+        other_sensor = Sensor.objects.create(refrigerator=other_fridge, name="DHT11")
+        self.make_measurement(self.sensor, "first", Decimal("4.00"), self.base + timedelta(minutes=10))
+        self.make_measurement(self.sensor, "second", Decimal("5.00"), self.base + timedelta(minutes=20))
+        self.make_measurement(self.sensor, "outside", Decimal("6.00"), self.base + timedelta(hours=2))
+        self.make_measurement(
+            self.sensor, "test", Decimal("7.00"), self.base + timedelta(minutes=15), is_test=True
+        )
+        self.make_measurement(
+            other_sensor, "other-room", Decimal("8.00"), self.base + timedelta(minutes=10)
+        )
+
+        self.authenticate("OPERATOR_3")
+        params = {
+            "refrigerator": str(self.fridge.pk),
+            "sensor": str(self.sensor.pk),
+            "from": self.base.isoformat(),
+            "to": (self.base + timedelta(hours=1)).isoformat(),
+        }
+        rows = self.read_csv(self.client.get("/api/v1/exports/measurements.csv", params))
+
+        self.assertEqual(rows[0], list(MEASUREMENT_HEADER))
+        self.assertEqual([row[3] for row in rows[1:]], ["4.00", "5.00"])
+        self.assertTrue(all(row[1] == "Cold room" for row in rows[1:]))
+        self.assertTrue(all(row[2] == "DHT11" for row in rows[1:]))
+        self.assertTrue(all(row[7] == "false" for row in rows[1:]))
+
+        with_test = self.read_csv(
+            self.client.get(
+                "/api/v1/exports/measurements.csv", {**params, "include_test": "true"}
+            )
+        )
+        self.assertEqual(len(with_test), 4)
+        self.assertTrue(any(row[7] == "true" for row in with_test[1:]))
+
+    def test_incident_export_honours_status_kind_and_range_filters(self):
+        other_fridge = Refrigerator.objects.create(name="Other room")
+        other_sensor = Sensor.objects.create(refrigerator=other_fridge, name="DHT11")
+        open_incident = self.make_incident(
+            "open", Incident.Status.OPEN, started_at=self.base + timedelta(minutes=10)
+        )
+        resolved_incident = self.make_incident(
+            "resolved", Incident.Status.RESOLVED, started_at=self.base + timedelta(minutes=20)
+        )
+        self.make_incident(
+            "late", Incident.Status.RESOLVED, started_at=self.base + timedelta(hours=2)
+        )
+        self.make_incident(
+            "other",
+            Incident.Status.OPEN,
+            started_at=self.base + timedelta(minutes=15),
+            fridge=other_fridge,
+            sensor=other_sensor,
+        )
+
+        self.authenticate("ADMIN")
+        params = {
+            "refrigerator": str(self.fridge.pk),
+            "status": Incident.Status.OPEN,
+            "kind": Incident.Kind.TEMPERATURE_OUT_OF_RANGE,
+            "from": self.base.isoformat(),
+            "to": (self.base + timedelta(hours=1)).isoformat(),
+        }
+        rows = self.read_csv(self.client.get("/api/v1/exports/incidents.csv", params))
+
+        self.assertEqual(rows[0], list(INCIDENT_HEADER))
+        self.assertEqual([row[0] for row in rows[1:]], [str(open_incident.pk)])
+        self.assertEqual(rows[1][3], Incident.Kind.TEMPERATURE_OUT_OF_RANGE)
+        self.assertEqual(rows[1][4], Incident.Status.OPEN)
+        self.assertEqual(rows[1][5], (self.base + timedelta(minutes=10)).isoformat())
+        self.assertEqual(rows[1][9], "2.00")
+        self.assertEqual(rows[1][10], "8.00")
+        self.assertEqual(rows[1][11], "false")
+
+        resolved_rows = self.read_csv(
+            self.client.get(
+                "/api/v1/exports/incidents.csv",
+                {**params, "status": Incident.Status.RESOLVED},
+            )
+        )
+        self.assertEqual([row[0] for row in resolved_rows[1:]], [str(resolved_incident.pk)])
+        self.assertEqual(resolved_rows[1][6], (self.base + timedelta(minutes=25)).isoformat())
+        self.assertEqual(resolved_rows[1][8], "4.00")
+
+    def test_export_rejects_invalid_filters(self):
+        self.authenticate("ADMIN")
+
+        self.assertEqual(
+            self.client.get("/api/v1/exports/measurements.csv", {"refrigerator": "nope"}).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.get(
+                "/api/v1/exports/measurements.csv",
+                {
+                    "from": (self.base + timedelta(hours=1)).isoformat(),
+                    "to": self.base.isoformat(),
+                },
+            ).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.get("/api/v1/exports/incidents.csv", {"status": "CLOSED"}).status_code,
+            400,
+        )
+        self.assertEqual(
+            self.client.get("/api/v1/exports/incidents.csv", {"kind": "SENSOR_OFFLINE"}).status_code,
+            400,
+        )
+
+    @override_settings(EXPORT_MAX_ROWS=1)
+    def test_export_row_limit_is_enforced(self):
+        self.make_measurement(self.sensor, "one", Decimal("4.00"), self.base)
+        self.make_measurement(self.sensor, "two", Decimal("5.00"), self.base + timedelta(minutes=1))
+
+        self.authenticate("ADMIN")
+        response = self.client.get("/api/v1/exports/measurements.csv")
+
+        self.assertEqual(response.status_code, 400)
+
+    def test_text_columns_are_protected_against_spreadsheet_formulas(self):
+        self.fridge.name = '=HYPERLINK("http://example.invalid")'
+        self.fridge.save(update_fields=("name",))
+        self.make_measurement(self.sensor, "one", Decimal("4.00"), self.base)
+
+        self.authenticate("ADMIN")
+        rows = self.read_csv(self.client.get("/api/v1/exports/measurements.csv"))
+
+        self.assertEqual(rows[1][1], '\'=HYPERLINK("http://example.invalid")')
