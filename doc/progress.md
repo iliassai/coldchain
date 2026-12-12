@@ -1,7 +1,7 @@
 # Cold Chain implementation checkpoint
 
 **Implementation branch:** `feat/cold-chain-backend-v1`
-**Latest verified implementation checkpoint:** `51be5fa feat: add browser session authentication` (108 tests)
+**Latest verified implementation checkpoint:** `0a8af91 feat: publish ESP8266 measurements over MQTT` (109 tests)
 
 This snapshot records the backend implementation and the local sensor flow. The executable backend and firmware are in this branch. See [sensor-onboarding.md](sensor-onboarding.md) for repeatable local setup and device provisioning.
 

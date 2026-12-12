@@ -16,6 +16,13 @@ class UserModelTests(TestCase):
         self.assertTrue(user.check_password("safe-password"))
         self.assertEqual(user.role, get_user_model().Role.OPERATOR_1)
 
+    def test_email_is_normalized_on_any_save_path(self):
+        user = get_user_model()(email="  Mixed@Example.COM ")
+        user.set_password("safe-password")
+        user.save()
+
+        self.assertEqual(user.email, "mixed@example.com")
+
     def test_superuser_is_admin_role(self):
         user = get_user_model().objects.create_superuser("admin@example.com", "safe-password")
 
