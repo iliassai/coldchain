@@ -12,7 +12,7 @@ DHT11 → ESP8266/NodeMCU → Wi-Fi → broker MQTT → adaptateur → API Djang
 - `monitoring/` authentifie les requêtes capteur et enregistre les mesures de façon idempotente.
 - `accounts/` définit le compte utilisateur email et les rôles.
 - `DHT/` conserve les anciens chemins API pendant la migration.
-- `firmware/esp8266-dht11/` contient le sketch ESP8266, sans secrets versionnés.
+- `firmware/esp8266-dht11/` contient le sketch ESP8266 MQTT, sans secrets versionnés.
 - `DHT/templates/DHT/dashboard.html` affiche la dernière mesure.
 - `projet/` contient la configuration Django.
 
@@ -164,7 +164,7 @@ Avant l’ingestion, créer dans `/admin/` un réfrigérateur, un capteur lié e
 python manage.py issue_sensor_credential <sensor-uuid>
 ```
 
-La commande affiche une seule fois la valeur à stocker dans le firmware et révoque les anciens identifiants du capteur. Envoyer l’en-tête `Authorization: Sensor <uuid>.<secret>` et un `external_id` stable et unique par mesure; réutiliser le même identifiant lors d’une nouvelle tentative.
+Cette valeur sert au simulateur HTTP et au chemin de compatibilité. Le firmware MQTT n’utilise pas cet identifiant : il publie sur `coldchain/v1/sensors/<sensor-uuid>/measurements` avec l’UUID du capteur et un compte broker authentifié. Pour le simulateur HTTP, envoyer l’en-tête `Authorization: Sensor <uuid>.<secret>` et un `external_id` stable et unique par mesure; réutiliser le même identifiant lors d’une nouvelle tentative. Voir `firmware/esp8266-dht11/README.md` et `doc/sensor-onboarding.md` pour le broker et les secrets du firmware.
 
 Exemple moderne :
 

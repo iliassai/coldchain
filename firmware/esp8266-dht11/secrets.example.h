@@ -5,10 +5,12 @@
 const char* WIFI_SSID = "YOUR_WIFI_NAME";
 const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
 
-// Full one-time value printed by `python manage.py issue_sensor_credential ...`
-// Format: <credential-uuid>.<secret>
-const char* SENSOR_CREDENTIAL = "PASTE_SENSOR_CREDENTIAL_HERE";
+// Private MQTT broker on the same trusted network as the ESP8266.
+// Use the broker computer's LAN IP, never localhost/127.0.0.1.
+const char* MQTT_HOST = "192.168.1.50";
+const int MQTT_PORT = 1883;
+const char* MQTT_USERNAME = "coldchain-device";
+const char* MQTT_PASSWORD = "CHANGE_ME";
 
-// Local development only. Replace with your computer's LAN IP.
-// This uses plain HTTP and must stay on a trusted private network.
-const char* SERVER_URL = "http://192.168.1.50:8000/api/post";
+// Sensor UUID from Django admin. This is the topic identity, not a password.
+const char* SENSOR_UUID = "PASTE_SENSOR_UUID_HERE";

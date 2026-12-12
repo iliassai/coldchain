@@ -112,6 +112,7 @@ MQTT is the required V1 sensor transport (HTTPS remains the simulator/compatibil
 - [x] Define the topic and payload contract: `coldchain/v1/sensors/{sensor_uuid}/measurements`, with `schema_version`, `idempotency_key`, `measured_at`, `temperature`, `humidity`. Do not send the HTTP credential in the payload.
 - [x] Implement a long-running `mqtt_ingest` command that parses the topic UUID, validates an existing active `Sensor`, and calls the existing ingestion service; reject direct model writes and auto-created sensors.
 - [ ] Configure broker authentication (`allow_anonymous false` by default), private bind, TLS outside the trusted network, and a separate adapter account. V1 may use one shared device account; per-device ACLs are V2.
+- [x] Replace the HTTP-only ESP8266 sketch with MQTT publishing, NTP timestamps, a stable retry key, and reconnect/backoff.
 - [x] Test valid ingestion, unknown/inactive sensor UUIDs, malformed topics, duplicate idempotency keys, malformed payloads, and broker configuration validation. Live broker reconnection remains an operational check.
 - [x] Document that dashboard/history/export/ACK/audit remain HTTP-only and that the LED actuator is out of scope.
 - [ ] Choose and document a VPS/container platform for Django, PostgreSQL, the broker, and the subscriber; PythonAnywhere cannot host the long-running subscriber and is ruled out as the target.

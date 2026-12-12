@@ -83,7 +83,7 @@ These are ideas for later, not requirements for the current school-project deplo
 - `measured_at` required and bounded (no far-future readings).
 - `idempotency_key` required. If a device cannot generate one, the adapter derives `mqtt:{sensor_uuid}:{measured_at}`; this is a documented fallback, not the preferred contract.
 - Do **not** put the HTTP sensor secret in the MQTT payload. It would leak the credential onto the bus and add nothing: the broker account is the transport authentication.
-- `retain=false`; QoS 1; the adapter acknowledges only after the ingestion transaction commits.
+- `retain=false`; QoS 1 is the target. The checked-in `PubSubClient` firmware publishes QoS 0 and relies on the stable idempotency key plus retries; the backend deduplicates either way. Use a client with QoS 1 if broker-level delivery proof is required.
 - Duplicate keys follow the same rule as HTTP. Reusing a key with different content is a conflict.
 
 ## 6. Adapter rules

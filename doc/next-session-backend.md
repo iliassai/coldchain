@@ -26,7 +26,7 @@ These are settled. Implement them as stated.
 
 ## 2. Current state and next task
 
-The read APIs, MQTT adapter, CSV exports, silent-sensor incidents, audit journal, N3 business APIs, operational hardening, PostgreSQL integration checks, API contract, local smoke data, and browser session authentication are implemented. Do not reimplement those features. Live frontend integration can start through the documented same-origin proxy.
+The read APIs, MQTT adapter and MQTT ESP8266 firmware, CSV exports, silent-sensor incidents, audit journal, N3 business APIs, operational hardening, PostgreSQL integration checks, API contract, local smoke data, and browser session authentication are implemented. Do not reimplement those features. Live frontend integration can start through the documented same-origin proxy.
 
 **Next task:** estimate production scale and choose a VPS/container host for Django, PostgreSQL, the broker, and the adapter. Browser authentication, logout, CSRF, and the proxy/CSRF topology are resolved. See `progress.md`, `operations.md`, and `frontend-readiness.md`.
 

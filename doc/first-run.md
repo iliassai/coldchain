@@ -159,9 +159,32 @@ curl -i http://127.0.0.1:8000/api/v1/ingest/measurements/ \
 
 Expect `201` for a new reading. Repeating the identical request with the same `external_id` returns `200`; changing its contents while reusing that ID returns `409`. The measurement appears in Django admin under **Monitoring → Measurements**.
 
-## 8. Optional: connect the ESP8266 firmware
+## 8. Optional: connect the ESP8266 MQTT firmware
 
-The checked-in ESP8266 sketch currently sends HTTP readings. It needs Arduino IDE, the ESP8266 board support package, and the DHT sensor library. From `firmware/esp8266-dht11/`, create the ignored secrets header:
+The checked-in ESP8266 sketch publishes readings over MQTT. It needs Arduino IDE, the ESP8266 board support package, the DHT sensor library, and `PubSubClient`. You also need a private authenticated MQTT broker.
+
+A minimal local Mosquitto setup:
+
+```bash
+sudo apt install mosquitto mosquitto-clients
+sudo mosquitto_passwd -c /etc/mosquitto/passwd coldchain-device
+```
+
+In `/etc/mosquitto/conf.d/coldchain.conf`:
+
+```conf
+listener 1883
+allow_anonymous false
+password_file /etc/mosquitto/passwd
+```
+
+Restart Mosquitto. Then start the Django adapter in its own process, with broker credentials in `.env`:
+
+```bash
+python manage.py mqtt_ingest
+```
+
+From `firmware/esp8266-dht11/`, create the ignored secrets header:
 
 ```bash
 cp secrets.example.h secrets.h
@@ -170,18 +193,11 @@ cp secrets.example.h secrets.h
 Edit `secrets.h` and fill in:
 
 - `WIFI_SSID` and `WIFI_PASSWORD`: the 2.4 GHz Wi-Fi credentials.
-- `SENSOR_CREDENTIAL`: the full one-time value from `issue_sensor_credential`.
-- `SERVER_URL`: the computer's LAN IP and `/api/post`, for example `http://192.168.1.20:8000/api/post`.
+- `MQTT_HOST` / `MQTT_PORT`: the broker computer's LAN IP and port.
+- `MQTT_USERNAME` / `MQTT_PASSWORD`: the broker account.
+- `SENSOR_UUID`: the Sensor UUID from Django admin.
 
-Add the computer's LAN IP to `DJANGO_ALLOWED_HOSTS`, then run Django on the local network:
-
-```bash
-python manage.py runserver 0.0.0.0:8000
-```
-
-Keep this HTTP setup on a trusted local network. Do not expose `runserver` to the internet. Upload the sketch, open Serial Monitor at 115200 baud, and verify that it reports an accepted reading. Full wiring, board setup, and troubleshooting steps are in [sensor-onboarding.md](sensor-onboarding.md).
-
-The MQTT adapter is also implemented, but this firmware sketch uses HTTP. To use MQTT, set up a private authenticated broker and the `MQTT_BROKER_*`, `MQTT_USERNAME`, `MQTT_PASSWORD`, and `MQTT_TLS` environment variables, then run `python manage.py mqtt_ingest`. See [security-policy.md](security-policy.md) and [operations.md](operations.md); do not use the anonymous public broker settings from the teaching TP.
+Upload the sketch, open Serial Monitor at 115200 baud, and verify that it reports `MQTT publish: sent` and `Reading accepted`. The reading then appears in Django admin under **Monitoring → Measurements**. Keep the broker private and on a trusted network; do not expose port 1883 to the internet. Full broker, wiring, and troubleshooting steps are in [sensor-onboarding.md](sensor-onboarding.md). See [security-policy.md](security-policy.md) for the trust model; do not use the anonymous public broker settings from the teaching TP.
 
 ## 9. Run the test suite
 
@@ -199,6 +215,6 @@ These files are intentionally not committed:
 
 - `.env`: Django secret key and optional service credentials.
 - `db-v2.sqlite3`: local application data.
-- `firmware/esp8266-dht11/secrets.h`: Wi-Fi and sensor credentials.
+- `firmware/esp8266-dht11/secrets.h`: Wi-Fi and MQTT broker credentials.
 
 Before sharing logs or screenshots, remove passwords, sensor secrets, Wi-Fi details, Telegram tokens, and private host addresses.

@@ -1,7 +1,7 @@
 # Cold Chain implementation checkpoint
 
 **Implementation branch:** `feat/cold-chain-backend-v1`
-**Latest verified implementation checkpoint:** `982f9c7 feat: add level 3 business management APIs` (99 tests)
+**Latest verified implementation checkpoint:** `51be5fa feat: add browser session authentication` (108 tests)
 
 This snapshot records the backend implementation and the local sensor flow. The executable backend and firmware are in this branch. See [sensor-onboarding.md](sensor-onboarding.md) for repeatable local setup and device provisioning.
 
@@ -85,6 +85,14 @@ The V1 backend roadmap is implemented on `feat/cold-chain-backend-v1`:
 - Added `DJANGO_SECURE_COOKIES` and `DJANGO_CSRF_TRUSTED_ORIGINS` environment settings for the HTTPS proxy topology; local development defaults remain unchanged.
 - Documented the same-origin Vite proxy flow, cookie/CSRF sequence, and production settings in `frontend-readiness.md`, `frontend-kickstart.md`, `first-run.md`, `smoke-test.md`, and the OpenAPI contract. The frontend readiness gate is now **READY**.
 - Verification: 4 focused auth tests cover login, session persistence, bad/inactive credentials, CSRF enforcement, logout, and post-logout `401`; full suite passes.
+
+### MQTT firmware milestone (12 December 2026)
+
+- Replaced the HTTP-only ESP8266 sketch with the MQTT V1 transport. It publishes to `coldchain/v1/sensors/{sensor_uuid}/measurements` with `schema_version`, `idempotency_key`, `measured_at`, `temperature`, and `humidity`.
+- The sketch syncs UTC time with NTP, keeps one pending reading with a stable key across retries, reconnects Wi-Fi/MQTT with backoff, and samples every 20 minutes. It does not send the HTTP sensor credential.
+- Broker credentials and the sensor UUID live in ignored `secrets.h`. The firmware requires a private authenticated broker; plain port 1883 is for a trusted local network only.
+- `PubSubClient` publishes QoS 0; stable idempotency keys make retries safe. A QoS 1 client is a future option if broker-level delivery proof is required.
+- HTTP ingestion remains available for the simulator and compatibility path. Firmware docs, onboarding, first-run, and README were updated. The sketch was not compiled in this environment; verify it in Arduino IDE before relying on it.
 
 ### Remaining before production
 
