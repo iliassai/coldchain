@@ -64,7 +64,7 @@ This snapshot records the backend implementation and the local sensor flow. The 
 - **PythonAnywhere is ruled out.** The Django app, PostgreSQL, MQTT broker, and long-running adapter need a VPS or container host; the concrete platform and sizing remain open.
 - The MQTT reference material is committed under `temp/` with Wi-Fi credentials replaced by placeholders; `temp/secrets.h` is ignored.
 
-The read APIs, MQTT adapter, CSV exports, silent-sensor incidents, audit journal, N3 business APIs, OpenAPI contract, local seed/smoke workflow, operational hardening, and PostgreSQL checks are complete. Next: estimate production scale, choose hosting, and resolve browser authentication. See [next-session-backend.md](next-session-backend.md) for the handoff and [frontend-kickstart.md](frontend-kickstart.md) for the mock-first React plan.
+The read APIs, MQTT adapter, CSV exports, silent-sensor incidents, audit journal, N3 business APIs, OpenAPI contract, local seed/smoke workflow, operational hardening, PostgreSQL checks, and browser authentication are complete. Next: estimate production scale and choose hosting. See [next-session-backend.md](next-session-backend.md) for the handoff and [frontend-kickstart.md](frontend-kickstart.md) for the React plan.
 
 ## Backend completion milestone (11 December 2026)
 
@@ -78,13 +78,20 @@ The V1 backend roadmap is implemented on `feat/cold-chain-backend-v1`:
 - **N3 business APIs:** refrigerator create/update, sensor create/update, and global/per-refrigerator threshold policy creation. Threshold edits close the current immutable policy at the new policy's `effective_from` and create a successor (`982f9c7`).
 - **Verification:** `manage.py check` clean, `makemigrations --check` no changes, `migrate --check` clean, and **99 Django tests pass** on the local SQLite database. Migrations added: `monitoring/0007...` and `audit/0001_initial.py`.
 
+### Browser authentication milestone (12 December 2026)
+
+- Added Django session login/logout with CSRF: `GET /api/v1/auth/csrf/`, `POST /api/v1/auth/login/`, and `POST /api/v1/auth/logout/`. Login returns the same user shape as `GET /api/v1/users/me/`; invalid and inactive accounts get the same `401`.
+- Login enforces CSRF (prevents login CSRF), rotates the session and CSRF token, and rejects missing tokens with `403`. Logout requires an authenticated human session and CSRF.
+- Added `DJANGO_SECURE_COOKIES` and `DJANGO_CSRF_TRUSTED_ORIGINS` environment settings for the HTTPS proxy topology; local development defaults remain unchanged.
+- Documented the same-origin Vite proxy flow, cookie/CSRF sequence, and production settings in `frontend-readiness.md`, `frontend-kickstart.md`, `first-run.md`, `smoke-test.md`, and the OpenAPI contract. The frontend readiness gate is now **READY**.
+- Verification: 4 focused auth tests cover login, session persistence, bad/inactive credentials, CSRF enforcement, logout, and post-logout `401`; full suite passes.
+
 ### Remaining before production
 
 1. Select and document the VPS/container platform for Django, PostgreSQL, the MQTT broker, and the adapter. PythonAnywhere is ruled out.
-2. Choose and implement an operator browser authentication flow; the API currently has no login/token endpoint. Then finish the CORS/CSRF/proxy topology for live frontend integration.
-3. Build the React frontend; mock work can continue in parallel.
+2. Build the React frontend against the session/CSRF contract; mock work can continue in parallel.
 
-Operational health checks and request logging are implemented. PostgreSQL 17 and SQLite full suites each pass (104 tests). The PostgreSQL run exposed a nullable-join `FOR UPDATE` error in notification delivery; limiting the lock to the notification row fixed it. See [operations.md](operations.md) for PostgreSQL test setup.
+Operational health checks and request logging are implemented. PostgreSQL 17 and SQLite full suites each passed at the 104-test checkpoint; SQLite now has 108 tests after the browser-auth milestone. The PostgreSQL run exposed a nullable-join `FOR UPDATE` error in notification delivery; limiting the lock to the notification row fixed it. See [operations.md](operations.md) for PostgreSQL test setup.
 
 The OpenAPI contract is [`api/openapi.yaml`](api/openapi.yaml); local demo fixtures and role-by-role checks are in [`api/smoke-test.md`](api/smoke-test.md). `python manage.py seed_demo_data` requires `DJANGO_DEBUG=true`, the explicit `COLDCHAIN_ALLOW_DEMO_SEED=true` opt-in, and SQLite; it creates only fake data.
 

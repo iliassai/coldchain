@@ -48,12 +48,15 @@ ingestion service -> Measurement / Incident / notifications
 - TLS is required whenever the MQTT link crosses a network the team does not control. On an isolated loopback/lab segment it may be omitted.
 - Anonymous mode is an explicit development switch, bound to loopback, and never enabled in production.
 
-### V2 hardening (recommended upgrade)
+### V2 hardening (informational, future development)
+
+These are ideas for later, not requirements for the current school-project deployment:
 
 - Per-device broker credentials or client certificates (mTLS).
 - Per-topic ACL: each device may publish only to `coldchain/v1/sensors/{its_uuid}/measurements`.
 - TLS everywhere, broker audit logs, connection rate limits.
 - Optional payload signature with timestamp/nonce.
+- Login/API rate limiting or brute-force protection (reverse proxy or application middleware).
 
 ## 4. Topic and identity contract
 

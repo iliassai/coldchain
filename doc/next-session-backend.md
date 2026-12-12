@@ -26,9 +26,9 @@ These are settled. Implement them as stated.
 
 ## 2. Current state and next task
 
-The read APIs, MQTT adapter, CSV exports, silent-sensor incidents, audit journal, N3 business APIs, operational hardening, PostgreSQL integration checks, API contract, and local smoke data are implemented. Do not reimplement those features. The frontend can proceed with mocks, but live integration is blocked on an operator browser authentication flow and the related proxy/CSRF decisions.
+The read APIs, MQTT adapter, CSV exports, silent-sensor incidents, audit journal, N3 business APIs, operational hardening, PostgreSQL integration checks, API contract, local smoke data, and browser session authentication are implemented. Do not reimplement those features. Live frontend integration can start through the documented same-origin proxy.
 
-**Next task:** estimate production scale and choose a VPS/container host for Django, PostgreSQL, the broker, and the adapter. Browser authentication and the related proxy/CSRF decisions remain open. See `progress.md` and `frontend-readiness.md` for the gate.
+**Next task:** estimate production scale and choose a VPS/container host for Django, PostgreSQL, the broker, and the adapter. Browser authentication, logout, CSRF, and the proxy/CSRF topology are resolved. See `progress.md`, `operations.md`, and `frontend-readiness.md`.
 
 ---
 
@@ -211,7 +211,7 @@ Call the handler directly (no live broker in tests): valid ingestion, unknown UU
 - [x] Add liveness/readiness endpoints, structured logging, and backup/migration/credential-rotation notes.
 - [x] Verify row locking and database-specific constraints against PostgreSQL 17.
 - [ ] Estimate production scale and choose a VPS/container platform for Django, PostgreSQL, broker, and adapter.
-- Choose and implement an operator browser authentication flow; the API currently has no login/token endpoint.
+- [x] Choose and implement an operator browser authentication flow (Django session + CSRF).
 - Mock-first frontend work can proceed separately; live integration waits for `frontend-readiness.md` to pass.
 - Do not copy the LED/actuator feature.
 - Do not enable a public/anonymous broker.
@@ -225,6 +225,6 @@ Call the handler directly (no live broker in tests): valid ingestion, unknown UU
 ## 7. Suggested commit flow
 
 1. Estimate production scale and choose a VPS/container host; record the decision in the progress and operations docs.
-2. Choose and implement browser authentication, then document the frontend proxy and CSRF topology.
+2. Start frontend live integration against the documented session/CSRF flow.
 
 Before pushing, run the merge-gate commands and keep the working tree free of credentials.

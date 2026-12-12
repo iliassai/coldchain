@@ -221,9 +221,11 @@ Confirmed backend v1 behavior: treat sensor silence as its own incident kind, wi
 
 | Method | Endpoint | Purpose / access |
 | --- | --- | --- |
-| POST | `/auth/token/` | Sign in and obtain access/refresh tokens for mobile; alternatively use Django session login for the web frontend. |
-| POST | `/auth/token/refresh/` | Refresh a mobile access token. |
-| POST | `/auth/logout/` | Revoke the current refresh token/session. |
+| GET | `/auth/csrf/` | Set the CSRF cookie/token for the browser session flow. |
+| POST | `/auth/login/` | Sign in an operator with email/password; sets the Django session. |
+| POST | `/auth/logout/` | End the current browser session. |
+| POST | `/auth/token/` | Future mobile alternative: access/refresh tokens (not implemented in V1). |
+| POST | `/auth/token/refresh/` | Future mobile token refresh (not implemented in V1). |
 | GET | `/users/me/` | Return current user identity and role. |
 | GET | `/users/` | List users; **admin**. |
 | POST | `/users/` | Create user; **admin**. |
@@ -358,14 +360,12 @@ ESP8266/sensor --HTTPS (compat/simulator)----------------> ingestion service
 
 ## 10. Implementation status and next work
 
-The V1 read APIs, audit and N3 permissions, silent-sensor incidents, MQTT ingestion adapter, filtered CSV exports, API contract, and local seed/smoke guide are implemented. The next work is:
+The V1 read APIs, audit and N3 permissions, silent-sensor incidents, MQTT ingestion adapter, filtered CSV exports, API contract, local seed/smoke guide, and browser session authentication are implemented. The next work is:
 
-1. Choose and implement an operator browser authentication flow; no API login/token endpoint currently exists.
-2. Document the local frontend proxy and CORS/CSRF behavior for the selected web authentication topology.
-3. Health checks, JSON request logging, and operational notes are implemented in [operations.md](operations.md).
-4. PostgreSQL 17 concurrency and constraint checks pass; worker/provider recovery under failure still needs deployment-level verification.
-5. Estimate production scale and select a VPS/container platform for Django, PostgreSQL, the broker, and the long-running adapter. PythonAnywhere is ruled out.
-6. Build the React frontend with mocks in parallel; switch to live integration after the API readiness gate passes.
+1. Estimate production scale and select a VPS/container platform for Django, PostgreSQL, the broker, and the long-running adapter. PythonAnywhere is ruled out.
+2. Health checks, JSON request logging, and operational notes are implemented in [operations.md](operations.md).
+3. PostgreSQL 17 concurrency and constraint checks pass; worker/provider recovery under failure still needs deployment-level verification.
+4. Build the React frontend against the documented session/CSRF and same-origin proxy topology; the API readiness gate now passes.
 
 The core identity, ingestion, temperature incident, operator workflow, and Telegram notification stages above are already implemented. Native push and legacy data import are out of current scope.
 

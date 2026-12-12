@@ -102,9 +102,14 @@ curl -i -u admin@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/
 
 ## Authentication and browser development
 
-There is no `/login`, `/logout`, token, or refresh endpoint for API users. Smoke tests use HTTP Basic authentication against localhost. Human endpoints also accept an existing Django session cookie; unsafe session-authenticated requests must send a CSRF token. Admin login is not a general operator login because operator accounts are not Django staff users.
+Smoke tests use HTTP Basic authentication against localhost. A browser client signs in with the session flow instead:
 
-The project has no CORS middleware/configuration. A Vite development proxy can forward `/api/` to Django so browser requests remain same-origin, but that only addresses cross-origin transport; it does not provide an operator login flow. Choose and implement the browser authentication/bootstrap flow before switching the frontend from mocks to live data. Do not put demo credentials in frontend source or deploy HTTP Basic outside localhost; use HTTPS for any non-local API connection.
+1. `GET /api/v1/auth/csrf/` sets the `csrftoken` cookie.
+2. `POST /api/v1/auth/login/` with `{"email","password"}` and `X-CSRFToken` from that cookie returns the user and sets the HttpOnly `sessionid` cookie.
+3. Re-read the rotated `csrftoken` cookie and send `X-CSRFToken` on every unsafe request.
+4. `POST /api/v1/auth/logout/` ends the session.
+
+Admin login is not a general operator login because operator accounts are not Django staff users. A Vite development proxy should forward `/api/` to Django so browser requests remain same-origin and no CORS middleware is needed; see [frontend readiness](../frontend-readiness.md#browser-authentication-and-proxy-topology). Do not put demo credentials in frontend source or deploy HTTP Basic outside localhost; use HTTPS for any non-local API connection.
 
 ## Device ingestion smoke test
 

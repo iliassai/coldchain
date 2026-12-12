@@ -1,12 +1,16 @@
 from uuid import UUID
 
 from django.conf import settings
+from django.contrib.auth import authenticate, login as auth_login, logout as auth_logout
 from django.db import transaction
 from django.db.models import Q
 from django.http import StreamingHttpResponse
+from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_datetime
 from django.utils import timezone
+from django.utils.decorators import method_decorator
+from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from rest_framework import serializers, status
 from rest_framework.authentication import BasicAuthentication, SessionAuthentication
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
@@ -34,6 +38,7 @@ from .serializers import (
     IncidentSerializer,
     LegacyMeasurementIngestSerializer,
     LegacyMeasurementResponseSerializer,
+    LoginSerializer,
     MeasurementHistorySerializer,
     MeasurementIngestSerializer,
     MeasurementSerializer,
@@ -419,6 +424,52 @@ class LegacyMeasurementIngestView(APIView):
             LegacyMeasurementResponseSerializer(measurement).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
+
+
+@method_decorator(ensure_csrf_cookie, name="dispatch")
+class AuthCSRFView(APIView):
+    """Issue the CSRF cookie/token that the browser login flow requires."""
+
+    authentication_classes = ()
+    permission_classes = ()
+
+    def get(self, request):
+        return Response({"csrfToken": get_token(request)})
+
+
+@method_decorator(csrf_protect, name="dispatch")
+class AuthLoginView(APIView):
+    """Sign in a human operator with a Django session."""
+
+    authentication_classes = ()
+    permission_classes = ()
+
+    def post(self, request):
+        serializer = LoginSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        user = authenticate(
+            request,
+            username=serializer.validated_data["email"],
+            password=serializer.validated_data["password"],
+        )
+        if user is None:
+            return Response(
+                {"detail": "Invalid email or password."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        auth_login(request._request, user)
+        return Response(UserSerializer(user).data)
+
+
+class AuthLogoutView(APIView):
+    """End the current browser session."""
+
+    authentication_classes = (BasicAuthentication, SessionAuthentication)
+    permission_classes = (IsAuthenticated, IsHumanOperator)
+
+    def post(self, request):
+        auth_logout(request._request)
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class CurrentUserView(APIView):

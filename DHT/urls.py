@@ -2,6 +2,9 @@ from django.urls import path
 
 from audit.views import AuditEventListView
 from monitoring.views import (
+    AuthCSRFView,
+    AuthLoginView,
+    AuthLogoutView,
     CurrentUserView,
     IncidentDetailView,
     IncidentExportView,
@@ -29,6 +32,9 @@ urlpatterns = [
     path("api/get", api.Dlist, name='json'),
     path("api/post", api.Dhtviews.as_view(), name='json'),
     path("api/v1/ingest/measurements/", MeasurementIngestView.as_view(), name="measurement-ingest"),
+    path("api/v1/auth/csrf/", AuthCSRFView.as_view(), name="auth-csrf"),
+    path("api/v1/auth/login/", AuthLoginView.as_view(), name="auth-login"),
+    path("api/v1/auth/logout/", AuthLogoutView.as_view(), name="auth-logout"),
     path("api/v1/users/me/", CurrentUserView.as_view(), name="current-user"),
     path("api/v1/refrigerators/", RefrigeratorListView.as_view(), name="refrigerator-list"),
     path("api/v1/refrigerators/<uuid:refrigerator_id>/", RefrigeratorDetailView.as_view(), name="refrigerator-detail"),

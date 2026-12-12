@@ -31,7 +31,7 @@ DHT11 → ESP8266/NodeMCU → Wi-Fi → broker MQTT → adaptateur → API Djang
 - `doc/backend-architecture.md`, `doc/backend-implementation-plan.md` — architecture et plan backend.
 - `doc/frontend-readiness.md`, `doc/frontend-implementation-plan.md` — portée frontend.
 
-Le backend V1 est complété : API de lecture, adaptateur MQTT, exports CSV, audit append-only, incidents de capteur muet et permissions métier N3. Les contrôles de santé, la journalisation structurée et les notes d'exploitation sont en place; les tests SQLite et PostgreSQL 17 passent. Il reste le choix de l'hébergement et la décision sur l'authentification du navigateur. Le frontend peut démarrer avec des données simulées; l'API ne fournit pas encore de route de connexion opérateur.
+Le backend V1 est complété : API de lecture, adaptateur MQTT, exports CSV, audit append-only, incidents de capteur muet, permissions métier N3 et authentification navigateur par session Django avec CSRF. Les contrôles de santé, la journalisation structurée et les notes d'exploitation sont en place; les tests SQLite et PostgreSQL 17 passent. Il reste le choix de l'hébergement. Le frontend peut se connecter à l'API réelle via le proxy same-origin documenté dans `doc/frontend-readiness.md`.
 
 ## Prérequis sous Linux
 
@@ -120,6 +120,9 @@ Autorisez le port 8000 dans le pare-feu Linux uniquement sur le réseau local de
 
 | Méthode | Adresse | Utilité |
 | --- | --- | --- |
+| GET | `http://127.0.0.1:8000/api/v1/auth/csrf/` | Obtenir le cookie et le jeton CSRF du navigateur |
+| POST | `http://127.0.0.1:8000/api/v1/auth/login/` | Connecter un opérateur (`email`, `password`, en-tête `X-CSRFToken`) et créer la session |
+| POST | `http://127.0.0.1:8000/api/v1/auth/logout/` | Fermer la session courante |
 | POST | `http://127.0.0.1:8000/api/v1/ingest/measurements/` | Enregistrer une mesure avec `external_id`, `temperature`, `humidity` et `measured_at` |
 | GET | `http://127.0.0.1:8000/api/v1/incidents/` | Lister les incidents ouverts visibles; filtres `status`, `kind`, `refrigerator`, `from`, `to`, pagination `page`/`page_size` |
 | GET | `http://127.0.0.1:8000/api/v1/incidents/<uuid>/` | Consulter un incident et ses mesures déclenchante/résolutive et seuil |

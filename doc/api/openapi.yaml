@@ -4,8 +4,9 @@ info:
   version: 1.0.0
   description: >-
     Contract for the implemented Django REST endpoints. Human routes accept
-    Django session authentication or HTTP Basic authentication. Sensor ingestion
-    uses a separate sensor credential. There is no API login/token endpoint.
+    Django session authentication or HTTP Basic authentication. Browser clients
+    sign in through /api/v1/auth/login/ and send the CSRF token on unsafe methods.
+    Sensor ingestion uses a separate sensor credential.
 servers:
   - url: http://127.0.0.1:8000
     description: Local development only
@@ -44,6 +45,46 @@ paths:
           content:
             application/json:
               schema: {type: object, properties: {status: {type: string, enum: [unavailable]}}, required: [status]}
+  /api/v1/auth/csrf/:
+    get:
+      tags: [Identity]
+      summary: Issue the CSRF cookie and token used by the browser login flow
+      responses:
+        '200':
+          description: CSRF cookie set; the same value is returned in the body
+          content:
+            application/json:
+              schema: {type: object, required: [csrfToken], properties: {csrfToken: {type: string}}}
+  /api/v1/auth/login/:
+    post:
+      tags: [Identity]
+      summary: Sign in an operator and start a Django session
+      description: >-
+        Requires the CSRF cookie/token from /api/v1/auth/csrf/ in the
+        X-CSRFToken header. Invalid or inactive accounts receive the same 401.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginInput'}
+            example: {email: n3@coldchain.test, password: local-demo-password}
+      responses:
+        '200':
+          description: Signed in; session cookie set
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/User'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {description: Missing or invalid CSRF token}
+  /api/v1/auth/logout/:
+    post:
+      tags: [Identity]
+      summary: End the current browser session
+      security: [{sessionCookie: []}]
+      responses:
+        '204': {description: Session ended}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {description: Missing or invalid CSRF token}
   /api/v1/users/me/:
     get:
       tags: [Identity]
@@ -415,7 +456,7 @@ paths:
 components:
   securitySchemes:
     basicAuth: {type: http, scheme: basic, description: Development/API smoke use; use HTTPS outside localhost}
-    sessionCookie: {type: apiKey, in: cookie, name: sessionid, description: Existing Django session; unsafe methods require CSRF token}
+    sessionCookie: {type: apiKey, in: cookie, name: sessionid, description: 'Created by /api/v1/auth/login/; unsafe methods require the X-CSRFToken header (token from the csrftoken cookie or /api/v1/auth/csrf/)'}
     sensorAuth: {type: apiKey, in: header, name: Authorization, description: 'Header format: Sensor <credential-uuid>.<secret>'}
   parameters:
     Page: {name: page, in: query, schema: {type: integer, minimum: 1, default: 1}}
@@ -460,6 +501,12 @@ components:
         full_name: {type: string}
         role: {type: string, enum: [ADMIN, OPERATOR_1, OPERATOR_2, OPERATOR_3]}
         is_active: {type: boolean}
+    LoginInput:
+      type: object
+      required: [email, password]
+      properties:
+        email: {type: string, format: email}
+        password: {type: string, format: password}
     MeasurementInput:
       type: object
       required: [external_id, temperature]

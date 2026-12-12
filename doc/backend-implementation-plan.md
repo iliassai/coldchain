@@ -1,6 +1,6 @@
 # Backend implementation plan
 
-**Status:** V1 backend features implemented (read APIs, MQTT adapter, CSV exports, audit journal, silent sensors, N3 business APIs, API contract, local seed/smoke workflow, health checks, and PostgreSQL verification); remaining work is browser authentication, hosting selection, and deployment failure drills
+**Status:** V1 backend features implemented (read APIs, MQTT adapter, CSV exports, audit journal, silent sensors, N3 business APIs, API contract, local seed/smoke workflow, health checks, PostgreSQL verification, and browser session authentication); remaining work is hosting selection and deployment failure drills
 **Architecture reference:** [Backend architecture](backend-architecture.md)
 
 This plan turns the backend proposal into staged, reviewable work. The implementation branch has completed the V1 backend feature set, PostgreSQL integration checks, and operational notes; see [progress checkpoint](progress.md) for verified state and remaining work.
@@ -92,7 +92,7 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 - [x] Add a stable current-user endpoint and document the supported human authentication flow for API consumers.
 - [x] Check in an OpenAPI schema or equivalent API contract with request/response and error examples (`doc/api/openapi.yaml`).
 - [x] Add guarded local demo data and role-based API smoke-test steps (`seed_demo_data`, `doc/api/smoke-test.md`).
-- [ ] Choose and implement an operator browser authentication flow; the API currently has no login/token endpoint.
+- [x] Choose and implement an operator browser authentication flow: Django session login/logout with CSRF, plus documented proxy topology.
 
 ### 7. Silent sensor detection and operational readiness
 

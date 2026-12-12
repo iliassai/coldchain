@@ -338,9 +338,9 @@ A `mockClient` returns fixtures with simulated latency; a `realClient` fetches `
 
 ## 8. Auth approach
 
-The API currently has no operator login/token endpoint. It accepts HTTP Basic and existing Django sessions; unsafe session-authenticated writes require the CSRF token. Django admin login is not available to ordinary operator accounts. Keep mock login for the mock phase and do not build live authentication until the backend flow is selected and implemented.
+The backend now has a browser session flow: `GET /api/v1/auth/csrf/`, `POST /api/v1/auth/login/`, `POST /api/v1/auth/logout/`, plus `GET /api/v1/users/me/`. The Login screen calls CSRF first, logs in with `{email,password}`, and sends the rotated `X-CSRFToken` on unsafe requests. Django admin login is not available to ordinary operator accounts; do not use it as the operator login.
 
-A same-origin Vite proxy can forward `/api/` to Django and avoid CORS during local development, but it does not supply authentication. For a session flow, the real client must send `X-CSRFToken` on writes. Do not put demo Basic credentials in frontend source or invent a token flow.
+Use a same-origin Vite proxy for `/api/` so cookies stay first-party and CORS is unnecessary. Full sequence and proxy config are in [frontend readiness](frontend-readiness.md#browser-authentication-and-proxy-topology). Do not put demo Basic credentials in frontend source or invent a token flow.
 
 ---
 
@@ -371,7 +371,7 @@ A same-origin Vite proxy can forward `/api/` to Django and avoid CORS during loc
 
 ## 11. When to go live
 
-Live integration becomes possible once `doc/frontend-readiness.md` passes: login + `/users/me`, refrigerator/latest + measurement-history read APIs, and a checked-in API contract. Then replace `mockClient` with `realClient` and add an integration smoke test per role.
+`doc/frontend-readiness.md` now passes: session login + `/users/me`, refrigerator/latest + measurement-history read APIs, and a checked-in API contract. Replace `mockClient` with `realClient` and add an integration smoke test per role.
 
 ---
 

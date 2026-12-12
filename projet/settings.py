@@ -36,6 +36,15 @@ ALLOWED_HOSTS = [
     if host.strip()
 ]
 
+# Browser session/CSRF cookies behind an HTTPS reverse proxy.
+SESSION_COOKIE_SECURE = os.environ.get("DJANGO_SECURE_COOKIES", "false").strip().lower() == "true"
+CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
+CSRF_TRUSTED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",")
+    if origin.strip()
+]
+
 # Application definition
 INSTALLED_APPS = [
     "django.contrib.admin",

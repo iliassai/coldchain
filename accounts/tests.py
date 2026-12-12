@@ -28,6 +28,78 @@ class UserModelTests(TestCase):
         self.assertIn("telegram_chat_id", ColdChainUserChangeForm().fields)
 
 
+class BrowserAuthAPITests(TestCase):
+    csrf_url = "/api/v1/auth/csrf/"
+    login_url = "/api/v1/auth/login/"
+    logout_url = "/api/v1/auth/logout/"
+    me_url = "/api/v1/users/me/"
+
+    def setUp(self):
+        self.user = get_user_model().objects.create_user(
+            "operator3@example.com", "safe-password", role="OPERATOR_3"
+        )
+
+    def csrf_client(self):
+        client = APIClient(enforce_csrf_checks=True)
+        client.get(self.csrf_url)
+        return client
+
+    @staticmethod
+    def csrf_token(client):
+        return client.cookies["csrftoken"].value
+
+    def login(self, client, **credentials):
+        return client.post(
+            self.login_url,
+            {
+                "email": credentials.get("email", "operator3@example.com"),
+                "password": credentials.get("password", "safe-password"),
+            },
+            format="json",
+            HTTP_X_CSRFTOKEN=self.csrf_token(client),
+        )
+
+    def test_login_returns_identity_and_starts_a_session(self):
+        client = self.csrf_client()
+
+        response = self.login(client, email="  Operator3@Example.com  ")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["email"], "operator3@example.com")
+        self.assertEqual(response.data["role"], "OPERATOR_3")
+        self.assertEqual(client.get(self.me_url).status_code, 200)
+
+    def test_login_rejects_bad_and_inactive_credentials(self):
+        client = self.csrf_client()
+        self.assertEqual(self.login(client, password="wrong-password").status_code, 401)
+        self.assertEqual(self.login(client, email="missing@example.com").status_code, 401)
+
+        self.user.is_active = False
+        self.user.save()
+        self.assertEqual(self.login(client).status_code, 401)
+
+    def test_login_requires_a_csrf_token(self):
+        response = APIClient(enforce_csrf_checks=True).post(
+            self.login_url,
+            {"email": "operator3@example.com", "password": "safe-password"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_logout_ends_the_session_and_requires_csrf(self):
+        client = self.csrf_client()
+        self.assertEqual(self.login(client).status_code, 200)
+
+        missing_token = client.post(self.logout_url)
+        self.assertEqual(missing_token.status_code, 403)
+        self.assertEqual(client.get(self.me_url).status_code, 200)
+
+        response = client.post(self.logout_url, HTTP_X_CSRFTOKEN=self.csrf_token(client))
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(client.get(self.me_url).status_code, 401)
+
+
 class CurrentUserAPITests(TestCase):
     url = "/api/v1/users/me/"
 

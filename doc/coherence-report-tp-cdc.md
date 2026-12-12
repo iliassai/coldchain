@@ -198,7 +198,7 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 - Append-only audit journal, admin-only audit API, and audited administrative actions.
 - Silent-sensor incidents with recovery on the next valid reading.
 - MQTT ingestion adapter over the shared service with topic-UUID validation.
-- 104 Django tests pass on SQLite and PostgreSQL 17; `manage.py check` passes.
+- 108 Django tests pass on SQLite; the 104-test suite passed on SQLite and PostgreSQL 17 before the browser-auth milestone. `manage.py check` passes.
 
 ### 5.2 Partially implemented
 
@@ -206,13 +206,13 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 - **Security:** human auth and RBAC are implemented; HTTPS/TLS deployment, broker authentication, and rate limiting are still operational tasks.
 - **Reliability:** SQLite and PostgreSQL 17 tests pass, including row-locking and database-constraint checks. Deployment-specific worker/provider failure drills remain.
 - **MQTT operations:** the adapter and topic contract are implemented, but the private broker configuration, TLS profile, and long-running deployment remain to be provisioned.
-- **API contract:** checked in at `doc/api/openapi.yaml`; fake local seed data and role-by-role smoke steps are in `doc/api/smoke-test.md`. There is no browser login/token endpoint.
+- **API contract:** checked in at `doc/api/openapi.yaml`; fake local seed data and role-by-role smoke steps are in `doc/api/smoke-test.md`. Browser session login/logout with CSRF is implemented.
 
 ### 5.3 Not implemented / planned
 
 - Dashboard summary API (only if the frontend needs a dedicated aggregate endpoint).
-- Operator browser login/authentication flow.
 - React web frontend and date-range dashboard.
+- Future hardening: login rate limiting and production HTTPS/TLS setup (see `security-policy.md`).
 - Mobile push notifications (V2).
 - Health/readiness endpoints and production observability.
 - PostgreSQL integration tests.

@@ -80,7 +80,7 @@ python manage.py migrate
 python manage.py createsuperuser
 ```
 
-Enter an email address and a strong local password when prompted. This account is for Django administration; the API does not yet have a separate operator login page or token endpoint.
+Enter an email address and a strong local password when prompted. This account is for Django administration. Operators sign in through the API session flow described in step 5; ordinary operator accounts do not need Django staff access.
 
 ## 5. Start the server and check it
 
@@ -97,6 +97,20 @@ curl -i http://127.0.0.1:8000/api/v1/health/ready/
 ```
 
 Both should return HTTP `200` with `{"status":"ok"}`. Open `http://127.0.0.1:8000/admin/` and sign in with the superuser you created.
+
+Browser clients sign in with Django sessions and CSRF. First fetch the CSRF cookie, then post the credentials with the token. Using a cookie jar:
+
+```bash
+curl -c cookies.txt http://127.0.0.1:8000/api/v1/auth/csrf/
+CSRF=$(awk '$6 == "csrftoken" {print $7}' cookies.txt)
+curl -b cookies.txt -c cookies.txt -i \
+  -H 'Content-Type: application/json' -H "X-CSRFToken: $CSRF" \
+  -d '{"email":"operator@example.com","password":"local-password"}' \
+  http://127.0.0.1:8000/api/v1/auth/login/
+curl -b cookies.txt http://127.0.0.1:8000/api/v1/users/me/
+```
+
+A successful login returns the user and sets the `sessionid` cookie; `users/me` then returns the same identity. Re-read `csrftoken` after login because Django rotates it, and send `X-CSRFToken` on every POST/PUT/PATCH/DELETE. `POST /api/v1/auth/logout/` ends the session. The Vite proxy and production cookie settings are documented in [frontend-readiness.md](frontend-readiness.md#browser-authentication-and-proxy-topology).
 
 ## 6. Optional: load fake data and try the API
 
