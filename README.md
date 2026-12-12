@@ -13,6 +13,7 @@ DHT11 → ESP8266/NodeMCU → Wi-Fi → broker MQTT → adaptateur → API Djang
 - `accounts/` définit le compte utilisateur email et les rôles.
 - `DHT/` conserve les anciens chemins API pendant la migration.
 - `firmware/esp8266-dht11/` contient le sketch ESP8266 MQTT, sans secrets versionnés.
+- `frontend/` contient l’interface React/TypeScript (connexion, réfrigérateurs, historique, incidents).
 - `DHT/templates/DHT/dashboard.html` affiche la dernière mesure.
 - `projet/` contient la configuration Django.
 
@@ -31,7 +32,7 @@ DHT11 → ESP8266/NodeMCU → Wi-Fi → broker MQTT → adaptateur → API Djang
 - `doc/backend-architecture.md`, `doc/backend-implementation-plan.md` — architecture et plan backend.
 - `doc/frontend-readiness.md`, `doc/frontend-implementation-plan.md` — portée frontend.
 
-Le backend V1 est complété : API de lecture, adaptateur MQTT, exports CSV, audit append-only, incidents de capteur muet, permissions métier N3 et authentification navigateur par session Django avec CSRF. Les contrôles de santé, la journalisation structurée et les notes d'exploitation sont en place; les tests SQLite et PostgreSQL 17 passent. Il reste le choix de l'hébergement. Le frontend peut se connecter à l'API réelle via le proxy same-origin documenté dans `doc/frontend-readiness.md`.
+Le backend V1 est complété : API de lecture, adaptateur MQTT, exports CSV, audit append-only, incidents de capteur muet, permissions métier N3 et authentification navigateur par session Django avec CSRF. Les contrôles de santé, la journalisation structurée et les notes d'exploitation sont en place; les tests SQLite et PostgreSQL 17 passent. Il reste le choix de l'hébergement. Le frontend React est dans `frontend/` et se connecte à l'API réelle via le proxy same-origin documenté dans `doc/frontend-readiness.md`.
 
 ## Prérequis sous Linux
 
@@ -174,11 +175,24 @@ Exemple moderne :
 
 Pour conserver le corps historique à `/api/post`, envoyer `{"temp":24.5,"hum":54.0}` avec le même en-tête d’authentification et `Idempotency-Key: sensor-seq-1042`. Le chemin reste compatible, mais les anciennes requêtes anonymes ne sont plus acceptées. La réponse legacy conserve les champs `temp`, `hum` et `dt`; la mesure est stockée dans `Measurement`, pas dans l’ancienne table `Dht11`. Une création renvoie `201`, un rejeu idempotent renvoie `200`.
 
+## Frontend
+
+L’interface React se lance séparément du serveur Django. Dans un deuxième terminal, après avoir démarré Django sur `127.0.0.1:8000` :
+
+```bash
+cd frontend
+bun install
+bun run dev
+```
+
+Ouvrir l’URL Vite affichée (par défaut `http://127.0.0.1:5173`). Le proxy `/api/` garde les cookies de session et CSRF sur la même origine. Les comptes et données de démonstration sont décrits dans `doc/api/smoke-test.md`. Détails et scripts dans `frontend/README.md`.
+
 ## Vérification
 
 ```bash
 python manage.py check
 python manage.py showmigrations
+cd frontend && bun run typecheck && bun run test && bun run build
 ```
 
 La base `db-v2.sqlite3` est créée localement lors de `migrate` et n’est pas destinée à être versionnée. Les dépendances Python sont décrites dans `requirements.txt`.

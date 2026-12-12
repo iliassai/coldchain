@@ -92,14 +92,24 @@ The V1 backend roadmap is implemented on `feat/cold-chain-backend-v1`:
 - The sketch syncs UTC time with NTP, keeps one pending reading with a stable key across retries, reconnects Wi-Fi/MQTT with backoff, and samples every 20 minutes. It does not send the HTTP sensor credential.
 - Broker credentials and the sensor UUID live in ignored `secrets.h`. The firmware requires a private authenticated broker; plain port 1883 is for a trusted local network only.
 - `PubSubClient` publishes QoS 0; stable idempotency keys make retries safe. A QoS 1 client is a future option if broker-level delivery proof is required.
-- HTTP ingestion remains available for the simulator and compatibility path. Firmware docs, onboarding, first-run, and README were updated. The sketch was not compiled in this environment; verify it in Arduino IDE before relying on it.
+- HTTP ingestion remains available for the simulator and compatibility path. Firmware docs, onboarding, first-run, and README were updated.
+- Verification: the sketch compiles against host-side Arduino stubs, and a live local Mosquitto run accepted a reading, deduplicated a replay, opened an incident for an out-of-range reading, and rejected a malformed topic and payload. Upload and NTP/broker checks on the physical board remain.
+
+### Web frontend milestone (12 December 2026)
+
+- Scaffolded `frontend/` with React, TypeScript, Vite, Tailwind CSS, and a same-origin `/api/` proxy.
+- Added a typed API client for session/CSRF auth, refrigerators, measurement history, incidents, timeline, acknowledgements, and comments.
+- Added sign-in, refrigerator overview, refrigerator detail with SVG temperature chart and history, incident list, and incident timeline with recipient acknowledgement/comment actions.
+- History is requested only for N3/admin. Display status is presentational; incidents and escalation stay backend-authoritative.
+- Verification: `bun run typecheck`, `bun run test` (6 tests), and `bun run build` pass. A live smoke test through the Vite proxy covered CSRF, login, current user, refrigerator list, N3 history, logout, and post-logout `401`.
+- Not included yet: shadcn/ui, notification settings, exports, equipment/user management, background polling, and browser component tests.
 
 ### Remaining before production
 
-1. Select and document the VPS/container platform for Django, PostgreSQL, the MQTT broker, and the adapter. PythonAnywhere is ruled out.
-2. Build the React frontend against the session/CSRF contract; mock work can continue in parallel.
+1. Select and document the VPS/container platform for Django, PostgreSQL, the MQTT broker, the adapter, and the frontend. PythonAnywhere is ruled out.
+2. Finish the secondary frontend screens (exports, threshold/equipment management, notification preferences) after their contracts are reviewed.
 
-Operational health checks and request logging are implemented. PostgreSQL 17 and SQLite full suites each passed at the 104-test checkpoint; SQLite now has 108 tests after the browser-auth milestone. The PostgreSQL run exposed a nullable-join `FOR UPDATE` error in notification delivery; limiting the lock to the notification row fixed it. See [operations.md](operations.md) for PostgreSQL test setup.
+Operational health checks and request logging are implemented. PostgreSQL 17 and SQLite full suites each passed at the 104-test checkpoint; SQLite now has 109 tests after the browser-auth and email-normalization work. The PostgreSQL run exposed a nullable-join `FOR UPDATE` error in notification delivery; limiting the lock to the notification row fixed it. See [operations.md](operations.md) for PostgreSQL test setup.
 
 The OpenAPI contract is [`api/openapi.yaml`](api/openapi.yaml); local demo fixtures and role-by-role checks are in [`api/smoke-test.md`](api/smoke-test.md). `python manage.py seed_demo_data` requires `DJANGO_DEBUG=true`, the explicit `COLDCHAIN_ALLOW_DEMO_SEED=true` opt-in, and SQLite; it creates only fake data.
 

@@ -20,15 +20,15 @@ These are settled. Implement them as stated.
 | Admin | `ADMIN` uses Django admin for accounts, roles, and technical support; read-only on incidents; keeps business access through Django admin |
 | Notifications | Telegram only in V1; native mobile push is V2 |
 | Hosting | **PythonAnywhere is ruled out.** Target is a VPS/container host for Django, PostgreSQL, broker, and adapter. Concrete platform still open |
-| Frontend | Mock-first React + TypeScript + Vite + shadcn/ui. Live integration waits for the readiness gate |
+| Frontend | React + TypeScript + Vite + Tailwind in `frontend/`; first live slice is implemented and uses the same-origin proxy. shadcn/ui and browser component tests are not added yet |
 
 ---
 
 ## 2. Current state and next task
 
-The read APIs, MQTT adapter and MQTT ESP8266 firmware, CSV exports, silent-sensor incidents, audit journal, N3 business APIs, operational hardening, PostgreSQL integration checks, API contract, local smoke data, and browser session authentication are implemented. Do not reimplement those features. Live frontend integration can start through the documented same-origin proxy.
+The read APIs, MQTT adapter and MQTT ESP8266 firmware, CSV exports, silent-sensor incidents, audit journal, N3 business APIs, operational hardening, PostgreSQL integration checks, API contract, local smoke data, browser session authentication, and the first React frontend slice are implemented. Do not reimplement those features.
 
-**Next task:** estimate production scale and choose a VPS/container host for Django, PostgreSQL, the broker, and the adapter. Browser authentication, logout, CSRF, and the proxy/CSRF topology are resolved. See `progress.md`, `operations.md`, and `frontend-readiness.md`.
+**Next task:** estimate production scale and choose a VPS/container host for Django, PostgreSQL, the broker, the adapter, and the frontend. See `progress.md`, `operations.md`, and `frontend-readiness.md`.
 
 ---
 

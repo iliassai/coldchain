@@ -1,6 +1,6 @@
 # Frontend implementation plan
 
-**Status:** Mock-first frontend work may start in parallel using typed fixtures. Live API integration waits for [the readiness gate](frontend-readiness.md). Use [frontend-kickstart.md](frontend-kickstart.md) for the CDC summary, screens, API shapes, and mock fixtures.
+**Status:** The first live slice is implemented in `frontend/`: sign-in, current role, refrigerator overview, refrigerator detail with history/chart, incident list, and incident timeline with acknowledgement and comments. `bun run typecheck`, `test`, and `build` pass. Secondary screens, shadcn/ui, background refresh, and browser component tests remain. Use [frontend-kickstart.md](frontend-kickstart.md) for the CDC summary and [frontend-readiness.md](frontend-readiness.md) for the auth/proxy contract.
 **Target:** React + TypeScript + Vite + shadcn/ui.
 **Frontend branch:** `feat/cold-chain-frontend-v1`, created from the current backend branch for mock UI work; merge/rebase the API-ready backend before live integration.
 
