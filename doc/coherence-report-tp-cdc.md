@@ -47,7 +47,7 @@ Our current project does not blindly copy these shortcuts. It implements the tar
 
 The newly added **MQTT TP does not change this judgement**. It keeps the same two-field measurement (`temperature`, `humidity`) and adds a broker, a Django subscriber, and an LED actuator. Those are transport and demonstration concerns. The Cold Chain business rules — sensor identity, calibration of the reading to a refrigerator, thresholds, incidents, escalation, ACK, audit — must still be applied by the server. MQTT is now the **required V1 sensor transport**, but it must remain a thin adapter in front of the existing ingestion service; it must not become a second, weaker data path. The topic UUID is accepted as the sensor identifier, validated server-side, while the broker account provides transport authentication.
 
-The main remaining gap is **not business-logic contradiction**; it is **unfinished coverage** of the full CDC: frontend/browser authentication and production hardening.
+The main remaining gap is **not business-logic contradiction**; it is **unfinished coverage** of the full CDC: secondary frontend screens and production hardening.
 
 ---
 
@@ -198,7 +198,7 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 - Append-only audit journal, admin-only audit API, and audited administrative actions.
 - Silent-sensor incidents with recovery on the next valid reading.
 - MQTT ingestion adapter over the shared service with topic-UUID validation.
-- 108 Django tests pass on SQLite; the 104-test suite passed on SQLite and PostgreSQL 17 before the browser-auth milestone. `manage.py check` passes.
+- 109 Django tests pass on SQLite; the 104-test suite passed on SQLite and PostgreSQL 17 before the browser-auth milestone. `manage.py check` passes.
 
 ### 5.2 Partially implemented
 
@@ -211,7 +211,7 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 ### 5.3 Not implemented / planned
 
 - Dashboard summary API (only if the frontend needs a dedicated aggregate endpoint).
-- React web frontend and date-range dashboard.
+- Secondary frontend screens (exports, equipment/threshold management, notification preferences) and browser component tests; the separate React repository contains the first live slice.
 - Future hardening: login rate limiting and production HTTPS/TLS setup (see `security-policy.md`).
 - Mobile push notifications (V2).
 - Health/readiness endpoints and production observability.

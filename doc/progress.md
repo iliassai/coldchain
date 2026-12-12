@@ -1,7 +1,7 @@
 # Cold Chain implementation checkpoint
 
 **Implementation branch:** `feat/cold-chain-backend-v1`
-**Latest verified implementation checkpoint:** `ee74e60 feat: add React monitoring frontend` (109 backend tests; frontend typecheck/test/build pass)
+**Latest verified backend checkpoint:** `1a361b6 fix: normalize user emails on save` (109 tests). The React frontend lives in a separate repository and is not part of this branch.
 
 This snapshot records the backend implementation and the local sensor flow. The executable backend and firmware are in this branch. See [sensor-onboarding.md](sensor-onboarding.md) for repeatable local setup and device provisioning.
 
@@ -97,11 +97,11 @@ The V1 backend roadmap is implemented on `feat/cold-chain-backend-v1`:
 
 ### Web frontend milestone (12 December 2026)
 
-- Scaffolded `frontend/` with React, TypeScript, Vite, Tailwind CSS, and a same-origin `/api/` proxy.
+- Implemented in a **separate frontend repository**: React, TypeScript, Vite, Tailwind CSS, and a same-origin `/api/` proxy. No frontend code is versioned in this backend repository.
 - Added a typed API client for session/CSRF auth, refrigerators, measurement history, incidents, timeline, acknowledgements, and comments.
 - Added sign-in, refrigerator overview, refrigerator detail with SVG temperature chart and history, incident list, and incident timeline with recipient acknowledgement/comment actions.
 - History is requested only for N3/admin. Display status is presentational; incidents and escalation stay backend-authoritative.
-- Verification: `bun run typecheck`, `bun run test` (6 tests), and `bun run build` pass. A live smoke test through the Vite proxy covered CSRF, login, current user, refrigerator list, N3 history, logout, and post-logout `401`.
+- Verification in that repository: `bun run typecheck`, `bun run test` (6 tests), `bun run lint`, and `bun run build` pass. A live smoke test through the Vite proxy covered CSRF, login, current user, refrigerator list, N3 history, logout, and post-logout `401`.
 - Not included yet: shadcn/ui, notification settings, exports, equipment/user management, background polling, and browser component tests.
 
 ### Remaining before production

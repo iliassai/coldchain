@@ -20,7 +20,7 @@ These are settled. Implement them as stated.
 | Admin | `ADMIN` uses Django admin for accounts, roles, and technical support; read-only on incidents; keeps business access through Django admin |
 | Notifications | Telegram only in V1; native mobile push is V2 |
 | Hosting | **PythonAnywhere is ruled out.** Target is a VPS/container host for Django, PostgreSQL, broker, and adapter. Concrete platform still open |
-| Frontend | React + TypeScript + Vite + Tailwind in `frontend/`; first live slice is implemented and uses the same-origin proxy. shadcn/ui and browser component tests are not added yet |
+| Frontend | Separate repository: React + TypeScript + Vite + Tailwind. First live slice is implemented and uses the same-origin proxy. This repo is the API backend. shadcn/ui and browser component tests are not added yet |
 
 ---
 

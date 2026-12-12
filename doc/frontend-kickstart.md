@@ -2,7 +2,7 @@
 
 **Purpose:** let a frontend agent (or developer) start a React app now, using mock data, without waiting for the backend APIs.
 **Target stack:** React + TypeScript + Vite + Tailwind + shadcn/ui.
-**Repository layout:** `frontend/` inside this repo. The browser talks to Django only through `/api/v1/`.
+**Repository layout:** the React app lives in its own repository. This repository is the Django API backend; the browser talks to it only through `/api/v1/`. The first live slice is already implemented in that separate repo with Tailwind CSS; `shadcn/ui` remains optional.
 **Read first:** `doc/cahier-des-charges-coldchain-v1.md` (detailed CDC), `doc/cdc-coldchain-version-courte.md` (short), `doc/frontend-readiness.md`, `doc/next-session-backend.md`.
 
 ---
@@ -184,7 +184,7 @@ Put typed fixtures behind an `ApiClient` interface. Components import the interf
 Suggested files:
 
 ```text
-frontend/src/
+src/
   api/
     types.ts          # shared response types
     client.ts         # ApiClient interface + real fetch implementation
@@ -278,7 +278,7 @@ npx shadcn@latest add button card badge table tabs dialog form input label selec
 
 Then wire Tailwind and shadcn/theme tokens per the current shadcn docs. Keep the TypeScript `strict` mode on.
 
-Suggested scripts in `frontend/package.json`:
+Suggested scripts in `package.json`:
 
 ```json
 {
@@ -294,26 +294,25 @@ Suggested scripts in `frontend/package.json`:
 
 ### Dev proxy to Django
 
-In `frontend/vite.config.ts`, proxy `/api` to `http://127.0.0.1:8000` in development. Do not hardcode absolute backend URLs in components.
+In `vite.config.ts`, proxy `/api` to `http://127.0.0.1:8000` in development. Do not hardcode absolute backend URLs in components.
 
 ---
 
 ## 7. Project structure
 
 ```text
-frontend/
-  src/
-    api/               # client, types, fixtures, mock/real implementations
-    components/        # ui/ (shadcn), layout/, monitoring/
-    features/
-      auth/
-      refrigerators/
-      incidents/
-      notifications/
-    lib/               # formatters, status badge logic, date helpers
-    routes/
-    App.tsx
-  public/
+src/
+  api/               # client, types, fixtures, mock/real implementations
+  components/        # ui/ (shadcn), layout/, monitoring/
+  features/
+    auth/
+    refrigerators/
+    incidents/
+    notifications/
+  lib/               # formatters, status badge logic, date helpers
+  routes/
+  App.tsx
+public/
 ```
 
 ### API client boundary
