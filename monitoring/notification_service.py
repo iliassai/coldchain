@@ -152,17 +152,16 @@ def _notification_text(notification):
         if notification.trigger_type == IncidentNotification.TriggerType.MEASUREMENT:
             measurement = notification.measurement
             return (
-                f"{prefix}Cold Chain sensor recovered at {incident.refrigerator.name}\n"
-                f"Sensor: {incident.sensor.name}\n"
+                f"{prefix}Cold Chain monitoring resumed at {incident.refrigerator.name}\n"
+                f"Reporting sensor: {measurement.sensor.name}\n"
                 f"Reading: {measurement.temperature} °C at {measurement.measured_at.isoformat()}\n"
-                f"Silence incident is resolved. Operator level: {notification.escalation_level}\n"
+                f"No-reading incident is resolved. Operator level: {notification.escalation_level}\n"
                 "Open the Cold Chain app to acknowledge this notification and add a comment."
             )
-        last_seen = incident.sensor.last_seen_at
+        last_seen = incident.sensor.last_seen_at or incident.sensor.created_at
         return (
-            f"{prefix}Cold Chain sensor silent at {incident.refrigerator.name}\n"
-            f"Sensor: {incident.sensor.name}\n"
-            f"No accepted reading since {last_seen.isoformat() if last_seen else 'unknown'}.\n"
+            f"{prefix}Cold Chain has received no readings at {incident.refrigerator.name}\n"
+            f"No active sensor has reported since {last_seen.isoformat() if last_seen else 'unknown'}.\n"
             f"Operator level: {notification.escalation_level}\n"
             "Open the Cold Chain app to acknowledge this notification and add a comment."
         )

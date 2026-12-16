@@ -1,3 +1,6 @@
+from datetime import timedelta
+from decimal import Decimal, ROUND_HALF_UP
+from math import ceil
 from uuid import UUID
 
 from django.conf import settings
@@ -145,6 +148,30 @@ def _query_datetime_range(request):
     if after and before and after > before:
         raise ValidationError({"from": "Must be earlier than or equal to 'to'."})
     return after, before
+
+
+def _summary_bucket_seconds(duration_seconds):
+    target = max(20 * 60, duration_seconds / 60)
+    intervals = (20 * 60, 30 * 60, 60 * 60, 2 * 60 * 60, 3 * 60 * 60,
+                 6 * 60 * 60, 12 * 60 * 60, 24 * 60 * 60, 2 * 24 * 60 * 60,
+                 7 * 24 * 60 * 60, 14 * 24 * 60 * 60)
+    return next((interval for interval in intervals if interval >= target),
+                ceil(target / (30 * 24 * 60 * 60)) * 30 * 24 * 60 * 60)
+
+
+def _measurement_summary(values):
+    ordered = sorted(values)
+    count = len(ordered)
+    middle = count // 2
+    median = ordered[middle] if count % 2 else (ordered[middle - 1] + ordered[middle]) / 2
+    precision = Decimal("0.01")
+    return {
+        "count": count,
+        "average": str((sum(ordered, Decimal("0")) / count).quantize(precision, rounding=ROUND_HALF_UP)),
+        "median": str(median.quantize(precision, rounding=ROUND_HALF_UP)),
+        "min": str(ordered[0]),
+        "max": str(ordered[-1]),
+    }
 
 
 def _query_uuid(request, name):
@@ -464,7 +491,7 @@ class AuthLoginView(APIView):
 class AuthLogoutView(APIView):
     """End the current browser session."""
 
-    authentication_classes = (BasicAuthentication, SessionAuthentication)
+    authentication_classes = (SessionAuthentication, BasicAuthentication)
     permission_classes = (IsAuthenticated, IsHumanOperator)
 
     def post(self, request):
@@ -475,14 +502,17 @@ class AuthLogoutView(APIView):
 class CurrentUserView(APIView):
     """Identity and role for the signed-in operator.
 
-    BasicAuthentication is listed first so an unauthenticated request receives
-    401 (it supplies the WWW-Authenticate header) instead of the 403 that the
-    session-first HumanOperatorAPIView yields. Sensor principals authenticate
-    but are rejected by IsHumanOperator with 403.
+    Session-only: browsers cache HTTP Basic credentials across logout, which
+    would silently re-authenticate this endpoint and bypass the login form.
+    Sensor principals authenticate but are rejected by IsHumanOperator with 403.
     """
 
-    authentication_classes = (BasicAuthentication, SessionAuthentication, SensorCredentialAuthentication)
+    authentication_classes = (SessionAuthentication, SensorCredentialAuthentication)
     permission_classes = (IsAuthenticated, IsHumanOperator)
+
+    def get_authenticate_header(self, request):
+        # Keep 401 for the SPA without a Basic challenge, which opens the browser login dialog.
+        return "Session"
 
     def get(self, request):
         return Response(UserSerializer(request.user).data)
@@ -658,6 +688,84 @@ class RefrigeratorMeasurementHistoryView(HumanOperatorAPIView):
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
         return paginator.get_paginated_response(MeasurementHistorySerializer(page, many=True).data)
+
+
+class RefrigeratorMeasurementSummaryView(HumanOperatorAPIView):
+    def get(self, request, refrigerator_id):
+        refrigerator = get_object_or_404(Refrigerator, pk=refrigerator_id)
+        if not _may_view_history(request.user):
+            raise PermissionDenied("Your role can only view the latest readings.")
+
+        measured_after = _query_datetime(request, "from")
+        measured_before = _query_datetime(request, "to")
+        if measured_after is None or measured_before is None:
+            raise ValidationError({"from": "Both 'from' and 'to' are required."})
+        if measured_after > measured_before:
+            raise ValidationError({"from": "Must be earlier than or equal to 'to'."})
+
+        bucket_seconds = _summary_bucket_seconds((measured_before - measured_after).total_seconds())
+        bucket_count = max(1, ceil((measured_before - measured_after).total_seconds() / bucket_seconds))
+        include_test = _include_test_data(request)
+        queryset = Measurement.objects.filter(
+            sensor__refrigerator=refrigerator,
+            measured_at__gte=measured_after,
+            measured_at__lte=measured_before,
+        )
+        if not include_test:
+            queryset = queryset.filter(is_test=False)
+
+        buckets = {}
+        count = 0
+        readings = queryset.order_by("measured_at", "received_at").values_list(
+            "measured_at", "temperature", "humidity"
+        ).iterator(chunk_size=2000)
+        for measured_at, temperature, humidity in readings:
+            index = min(
+                int((measured_at - measured_after).total_seconds() // bucket_seconds),
+                bucket_count - 1,
+            )
+            bucket = buckets.get(index)
+            if bucket is None:
+                bucket = {
+                    "start": measured_after + timedelta(seconds=index * bucket_seconds),
+                    "end": min(measured_after + timedelta(seconds=(index + 1) * bucket_seconds), measured_before),
+                    "count": 0,
+                    "temperatures": [],
+                    "temperature_first_at": None,
+                    "temperature_last_at": None,
+                    "humidities": [],
+                    "humidity_first_at": None,
+                    "humidity_last_at": None,
+                }
+                buckets[index] = bucket
+            bucket["count"] += 1
+            bucket["temperatures"].append(temperature)
+            bucket["temperature_first_at"] = bucket["temperature_first_at"] or measured_at
+            bucket["temperature_last_at"] = measured_at
+            if humidity is not None:
+                bucket["humidities"].append(humidity)
+                bucket["humidity_first_at"] = bucket["humidity_first_at"] or measured_at
+                bucket["humidity_last_at"] = measured_at
+            count += 1
+
+        date_field = serializers.DateTimeField()
+        results = []
+        for bucket in buckets.values():
+            temperature = _measurement_summary(bucket["temperatures"])
+            temperature["first_at"] = date_field.to_representation(bucket["temperature_first_at"])
+            temperature["last_at"] = date_field.to_representation(bucket["temperature_last_at"])
+            humidity = _measurement_summary(bucket["humidities"]) if bucket["humidities"] else None
+            if humidity is not None:
+                humidity["first_at"] = date_field.to_representation(bucket["humidity_first_at"])
+                humidity["last_at"] = date_field.to_representation(bucket["humidity_last_at"])
+            results.append({
+                "start": date_field.to_representation(bucket["start"]),
+                "end": date_field.to_representation(bucket["end"]),
+                "count": bucket["count"],
+                "temperature": temperature,
+                "humidity": humidity,
+            })
+        return Response({"count": count, "bucket_seconds": bucket_seconds, "results": results})
 
 
 class MeasurementExportView(HumanOperatorAPIView):

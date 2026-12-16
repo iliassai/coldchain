@@ -15,7 +15,7 @@ These are settled. Implement them as stated.
 |---|---|
 | Sensor transport | MQTT is the required V1 transport; HTTP(S) stays for simulator/tests/compatibility |
 | Device security | Deliberately weak in V1: shared broker account, topic UUID = sensor identity, private authenticated broker. No per-device credentials needed for V1 |
-| Silent sensor | Confirmed: one incident per sensor after 40 minutes without an accepted reading; resolves on that sensor's next valid reading; uses the existing escalation ladder |
+| Silence detection | Refrigerator-wide: open only when all active sensors have been without an accepted reading for 40 minutes; any sensor's next accepted reading resolves it; max one live incident per refrigerator |
 | Roles | `N3` (`OPERATOR_3`) has **all business permissions** by default: history, CSV exports, refrigerator/sensor management, threshold editing. No account/role management |
 | Admin | `ADMIN` uses Django admin for accounts, roles, and technical support; read-only on incidents; keeps business access through Django admin |
 | Notifications | Telegram only in V1; native mobile push is V2 |

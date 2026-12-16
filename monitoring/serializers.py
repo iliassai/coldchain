@@ -214,6 +214,7 @@ class RefrigeratorListSerializer(serializers.ModelSerializer):
     sensors = SensorSummarySerializer(many=True, read_only=True)
     threshold_policy = serializers.SerializerMethodField()
     latest_reading = serializers.SerializerMethodField()
+    open_incident_count = serializers.SerializerMethodField()
 
     class Meta:
         model = Refrigerator
@@ -226,6 +227,7 @@ class RefrigeratorListSerializer(serializers.ModelSerializer):
             "sensors",
             "threshold_policy",
             "latest_reading",
+            "open_incident_count",
         )
         read_only_fields = fields
 
@@ -241,23 +243,22 @@ class RefrigeratorListSerializer(serializers.ModelSerializer):
         )
         return LatestReadingSerializer(latest).data if latest else None
 
-
-class RefrigeratorDetailSerializer(RefrigeratorListSerializer):
-    sensor_count = serializers.SerializerMethodField()
-    open_incident_count = serializers.SerializerMethodField()
-
-    class Meta(RefrigeratorListSerializer.Meta):
-        fields = RefrigeratorListSerializer.Meta.fields + ("sensor_count", "open_incident_count")
-
-    def get_sensor_count(self, refrigerator):
-        return refrigerator.sensors.count()
-
     def get_open_incident_count(self, refrigerator):
         return Incident.objects.filter(
             refrigerator=refrigerator,
             status=Incident.Status.OPEN,
             is_test=False,
         ).count()
+
+
+class RefrigeratorDetailSerializer(RefrigeratorListSerializer):
+    sensor_count = serializers.SerializerMethodField()
+
+    class Meta(RefrigeratorListSerializer.Meta):
+        fields = RefrigeratorListSerializer.Meta.fields + ("sensor_count",)
+
+    def get_sensor_count(self, refrigerator):
+        return refrigerator.sensors.count()
 
 
 class LegacyMeasurementResponseSerializer(serializers.Serializer):
@@ -310,6 +311,7 @@ class IncidentNotificationSerializer(serializers.ModelSerializer):
             "id",
             "recipient",
             "is_test",
+            "channel",
             "trigger_type",
             "measurement",
             "escalation_level",
@@ -335,7 +337,7 @@ class IncidentSerializer(serializers.ModelSerializer):
     sensor = serializers.SerializerMethodField()
     trigger_measurement = IncidentMeasurementSerializer(read_only=True)
     resolution_measurement = IncidentMeasurementSerializer(read_only=True)
-    threshold_policy = ThresholdPolicySnapshotSerializer(read_only=True)
+    threshold_policy = ThresholdPolicySnapshotSerializer(read_only=True, allow_null=True)
 
     class Meta:
         model = Incident

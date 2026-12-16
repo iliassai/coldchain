@@ -17,6 +17,7 @@ from monitoring.views import (
     RefrigeratorDetailView,
     RefrigeratorListView,
     RefrigeratorMeasurementHistoryView,
+    RefrigeratorMeasurementSummaryView,
     SensorCreateView,
     SensorUpdateView,
     ThresholdPolicyCreateView,
@@ -38,6 +39,11 @@ urlpatterns = [
     path("api/v1/users/me/", CurrentUserView.as_view(), name="current-user"),
     path("api/v1/refrigerators/", RefrigeratorListView.as_view(), name="refrigerator-list"),
     path("api/v1/refrigerators/<uuid:refrigerator_id>/", RefrigeratorDetailView.as_view(), name="refrigerator-detail"),
+    path(
+        "api/v1/refrigerators/<uuid:refrigerator_id>/measurements/summary/",
+        RefrigeratorMeasurementSummaryView.as_view(),
+        name="refrigerator-measurement-summary",
+    ),
     path(
         "api/v1/refrigerators/<uuid:refrigerator_id>/measurements/",
         RefrigeratorMeasurementHistoryView.as_view(),

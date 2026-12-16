@@ -206,7 +206,9 @@ class Incident(models.Model):
     resolution_measurement = models.ForeignKey(
         Measurement, null=True, blank=True, on_delete=models.PROTECT, related_name="resolved_incidents"
     )
-    threshold_policy = models.ForeignKey(ThresholdPolicy, on_delete=models.PROTECT, related_name="incidents")
+    threshold_policy = models.ForeignKey(
+        ThresholdPolicy, null=True, blank=True, on_delete=models.PROTECT, related_name="incidents"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     is_test = models.BooleanField(default=False, db_index=True)
     test_run_id = models.UUIDField(null=True, blank=True, db_index=True)
@@ -215,14 +217,19 @@ class Incident(models.Model):
         ordering = ("-started_at",)
         constraints = [
             models.UniqueConstraint(
-                fields=("refrigerator", "kind", "is_test"),
-                condition=Q(status="OPEN", kind="TEMPERATURE_OUT_OF_RANGE"),
-                name="one_open_temperature_incident_per_fridge",
+                fields=("refrigerator",),
+                condition=Q(status="OPEN", is_test=False),
+                name="one_open_live_incident_per_fridge",
             ),
             models.UniqueConstraint(
-                fields=("sensor", "kind", "is_test"),
-                condition=Q(status="OPEN", kind="SENSOR_SILENT"),
-                name="one_open_silence_incident_per_sensor",
+                fields=("refrigerator", "test_run_id"),
+                condition=Q(status="OPEN", is_test=True, test_run_id__isnull=False),
+                name="one_open_test_incident_per_run",
+            ),
+            models.UniqueConstraint(
+                fields=("refrigerator",),
+                condition=Q(status="OPEN", is_test=True, test_run_id__isnull=True),
+                name="one_open_test_incident_without_run",
             ),
             models.CheckConstraint(
                 condition=(Q(status="OPEN", resolved_at__isnull=True, resolution_measurement__isnull=True)

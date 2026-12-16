@@ -65,7 +65,7 @@ The main remaining gap is **not business-logic contradiction**; it is **unfinish
 | **F8** CSV exports | None | Filtered measurement and incident CSV exports for N3/admin, with row limits | **Aligned.** |
 | **F9** Account/role management | None | Custom user + roles + Django admin; significant account/role changes are audited | **Implemented via Django admin; dedicated UI deferred.** |
 | **F10** Append-only traceability of significant actions | None | Append-only `AuditEvent` history for refrigerator/sensor/threshold changes, account/role changes, ACK/comments, credential issuance, and incident transitions; admin-only audit API | **Aligned.** |
-| **F11** Silent sensor after 40 min | None | One `SENSOR_SILENT` incident per sensor after 40 minutes without an accepted reading; resolves on the next valid reading | **Aligned.** |
+| **F11** Refrigerator without measurements after 40 min | None | One `SENSOR_SILENT` incident per refrigerator only after all active sensors have been silent for 40 minutes; any sensor's next accepted reading resolves it | **Aligned with the updated CDC (16 Dec 2026).** |
 | **Security** Auth, RBAC, encrypted sensor communications | None | Human session/Basic auth, server-side role checks, hashed/revocable sensor credentials, MQTT topic-UUID validation; HTTPS/TLS deployment and broker hardening remain operational tasks | **Partial; strong direction.** |
 | **Reliability** No received measurement lost; schedule respected | Basic flow, no idempotency/concurrency control | Idempotency, atomic transitions, DB constraints, stored notification intent, retries; SQLite tested, PostgreSQL pending | **Strong backend core; production verification pending.** |
 | **Ergonomics** Desktop + mobile dashboard | Desktop-only basic HTML | Frontend deferred; current page is a development placeholder | **Gap.** |
@@ -108,7 +108,7 @@ The TP hard-codes `MIN_OK = 2` and `MAX_OK = 8` in the backend and in JavaScript
 
 #### c) One global incident vs one per refrigerator
 
-The TP queries `Incident.objects.filter(is_open=True).first()`, so only one incident can be open across the whole application. The CDC covers multiple refrigerators. Our model enforces one open temperature incident **per refrigerator** and kind.
+The TP queries `Incident.objects.filter(is_open=True).first()`, so only one incident can be open across the whole application. The updated CDC allows multiple refrigerators to have incidents, but at most one incident per refrigerator across all kinds.
 
 **Decision:** multi-refrigerator incident scope is required.
 
@@ -180,7 +180,7 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 - Authenticated, idempotent ingestion at `/api/v1/ingest/measurements/`.
 - Legacy `/api/post` adapter using the same secure service.
 - Atomic temperature incident creation/resolution.
-- One open incident per refrigerator/kind, database constraint + row lock.
+- One open live incident per refrigerator across all kinds, database constraint + row lock.
 - Stale and idempotent replay handling.
 - Per-recipient notifications and time-based escalation:
   - N1 at t=0, N2 at 1 h, N3 at 2 h;
@@ -252,7 +252,7 @@ The backend items previously in this list — read APIs, CSV exports, audit even
 2. **Exact acceptance test at t=80:** the scheduler logic produces 5 N1 notifications and 2 N2 notifications by t=80, but the current test suite does not assert that exact single scenario end-to-end. Add a dedicated acceptance test.
 3. **Audit coverage:** generic append-only audit events now cover threshold, equipment, account/role, ACK/comment, credential, and incident transitions. Logins and notification delivery attempts are not audited; delivery state is persisted on notification rows.
 4. **Dashboard gap:** the current `/dashboard/` is a static development page. The CDC's F7 is not yet demonstrable through the product UI, although the backing read APIs exist.
-5. **Silent sensor detection timing:** F11 is implemented and covered by tests, but production detection depends on running `manage.py detect_silent_sensors` on a schedule.
+5. **Refrigerator silence detection timing:** F11 is implemented and covered by tests, but production detection depends on running `manage.py detect_silent_sensors` on a schedule.
 6. **Device-side loss:** the firmware retries pending readings, but a not-yet-accepted reading is not persisted across a board reboot. The CDC says no received measurement should be lost; server-side persistence is satisfied, but device-side durability is a documented limitation.
 7. **Legacy data:** old `Dht11` measurements are deliberately not imported. This is a documented scope decision, not a CDC contradiction.
 8. **Security history:** the README notes secrets existed in an old Git commit. They must be revoked/rotated and history cleaned before publishing.

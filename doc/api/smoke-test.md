@@ -30,16 +30,9 @@ Demo users:
 
 ## Verify role access
 
+`/api/v1/users/me/` is session-only (HTTP Basic is rejected there so cached browser credentials cannot bypass logout); use the browser session flow below to check identity. HTTP Basic works for the other role checks here.
+
 Set the demo refrigerator UUID from the first list response. These examples use `jq`; replace the placeholder if it is unavailable.
-
-```bash
-curl -sS -u n1@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/users/me/
-curl -sS -u n2@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/users/me/
-curl -sS -u n3@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/users/me/
-curl -sS -u admin@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/users/me/
-```
-
-All four calls return `200` and the matching role. Store a refrigerator UUID:
 
 ```bash
 REFRIGERATOR_ID=$(curl -sS -u n1@coldchain.test:ColdChainDemo2026! \

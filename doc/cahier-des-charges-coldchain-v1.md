@@ -55,7 +55,7 @@ Fournir une application web fiable permettant de surveiller la température et l
 - Exporter les mesures et les incidents au format CSV.
 - Gérer les comptes, les rôles et les droits selon le principe du moindre privilège.
 - Tracer les actions significatives dans un journal d'audit non modifiable par les opérateurs.
-- Détecter un capteur muet après 40 minutes sans mesure reçue.
+- Détecter l'absence de mesures du réfrigérateur lorsque tous ses capteurs actifs sont silencieux depuis 40 minutes.
 
 ### 3.3 Démarche pédagogique
 
@@ -106,7 +106,7 @@ Le TP fourni a permis de valider progressivement la logique métier : détection
 | Gestion des comptes V1 | Interface d'administration Django | Permet de livrer rapidement la création, la modification, la désactivation et l'attribution des rôles. Une interface dédiée pourra suivre. |
 | Base de données | SQLite en développement, PostgreSQL en production | SQLite simplifie le prototypage local ; PostgreSQL est requis pour les accès concurrents et le déploiement. |
 | Seuils | 2–8 °C par défaut, configurables | La plage 2–8 °C est la règle métier de référence ; elle doit pouvoir être adaptée par réfrigérateur. |
-| Capteur muet | Inclus à 40 minutes | Correspond à deux cycles de mesure manquants ; règle actée. |
+| Absence de mesures du réfrigérateur | Inclus à 40 minutes | S'applique quand tous les capteurs actifs sont silencieux ; règle mise à jour le 16 décembre 2026. |
 | Données historiques | Conservation indéfinie | Pas de purge automatique dans la première version. |
 
 ---
@@ -160,7 +160,7 @@ Le niveau 3 dispose par défaut de deux capacités de gestion : l'édition des s
 | **F8** | Export CSV | Must | Exporter les mesures et les incidents filtrés au format CSV. |
 | **F9** | Gestion des comptes | Must | Créer, modifier et désactiver les comptes, attribuer les rôles, conserver l'historique. |
 | **F10** | Traçabilité | Must | Journaliser toute action significative avec auteur, date et objet concerné. |
-| **F11** | Détection de capteur muet | Must | Créer un incident lorsqu'aucune mesure n'est reçue pendant 40 minutes. |
+| **F11** | Perte de mesures du réfrigérateur | Must | Créer un incident si aucun capteur actif du réfrigérateur ne transmet une mesure pendant 40 minutes. |
 
 ### 6.1 F1 — Acquisition des mesures
 
@@ -283,15 +283,15 @@ Le niveau 3 dispose par défaut de deux capacités de gestion : l'édition des s
 - Les secrets, mots de passe, jetons et credentials sont exclus des métadonnées d'audit.
 - Le journal d'audit est consultable par l'administrateur avec des filtres.
 
-### 6.11 F11 — Détection de capteur muet
+### 6.11 F11 — Perte de mesures du réfrigérateur
 
-- Un incident de type « capteur muet » est créé lorsqu'aucune mesure n'a été reçue d'un capteur pendant 40 minutes, soit deux cycles de 20 minutes manquants.
-- Un seul incident de silence ouvert à la fois est autorisé par capteur.
-- L'incident est résolu à la prochaine mesure valide du capteur.
-- L'escalade et les notifications utilisent le même calendrier que les incidents de température.
-- Une mesure de reprise peut ouvrir en parallèle un incident de température si elle est hors plage.
-- Les ticks répétés de l'ordonnanceur ne créent pas d'incidents en double.
-- Règle actée : le seuil de 40 minutes est appliqué en V1.
+- Le serveur surveille les capteurs actifs rattachés au réfrigérateur. Un capteur inactif ne participe pas au calcul.
+- Tant qu'au moins un capteur actif publie une mesure toutes les 40 minutes ou moins, aucun incident de silence n'est créé. Les mesures continuent d'être évaluées avec les seuils habituels.
+- Si aucun capteur actif n'a transmis de mesure acceptée depuis 40 minutes, un incident de silence est ouvert pour le réfrigérateur. Pour un capteur qui n'a jamais transmis, le délai commence à sa date d'ajout.
+- Un seul incident ouvert à la fois est autorisé par réfrigérateur, quel que soit son type. L'incident de silence suit le même calendrier de notification, d'escalade, d'accusé et de commentaire qu'un incident de température.
+- La première mesure acceptée par n'importe quel capteur du réfrigérateur résout l'incident de silence. Si cette mesure est hors plage, l'incident de silence est résolu et l'incident de température est ouvert dans la même transaction ; ils ne sont jamais ouverts en parallèle.
+- Les ticks répétés de l'ordonnanceur ne créent pas d'incidents en double. Un réfrigérateur sans capteur actif n'ouvre pas d'incident de silence.
+- Règle actée : le seuil est de 40 minutes en V1.
 
 ---
 
@@ -361,13 +361,13 @@ Règles complémentaires :
 - Un élargissement d'intervalle ne clôture pas un incident sans nouvelle mesure.
 - Un rétrécissement d'intervalle peut ouvrir un incident à la prochaine mesure hors plage.
 
-### 7.6 Capteur muet
+### 7.6 Réfrigérateur sans mesure récente
 
-- Dernière mesure acceptée comme référence.
-- Seuil : 40 minutes sans mesure acceptée.
-- Un incident de silence par capteur, résolu à la prochaine mesure valide.
-- Le silence est un type d'incident distinct de la température.
-- Les notifications suivent le même calendrier d'escalade.
+- L'activité est évaluée à l'échelle du réfrigérateur, sur ses capteurs actifs.
+- Si au moins un capteur actif transmet une mesure acceptée dans les 40 minutes, aucun incident de silence n'est ouvert.
+- Si tous les capteurs actifs sont sans mesure acceptée depuis 40 minutes, un incident de silence est ouvert pour le réfrigérateur et suit le même cycle d'escalade qu'un incident de température.
+- La première mesure acceptée par n'importe quel capteur résout l'incident de silence. Si elle est hors plage, elle ouvre l'incident de température dans la même transaction.
+- Un réfrigérateur sans capteur actif ne déclenche pas de détection de silence.
 
 ---
 
@@ -383,17 +383,19 @@ Le modèle conceptuel proposé étend les quatre familles de données du cahier 
 | **SensorCredential** | Credential révocable du capteur | `id`, `sensor_id`, `secret_hash`, `revoked_at`, `last_used_at` |
 | **ThresholdPolicy** | Intervalle de température daté | `id`, `refrigerator_id` (nullable = global), `min_temperature`, `max_temperature`, `effective_from`, `effective_to`, `created_by_id` |
 | **Measurement** | Mesure de température/humidité | `id`, `sensor_id`, `threshold_policy_id`, `external_id`, `temperature`, `humidity`, `measured_at`, `received_at` |
-| **Incident** | Incident de température ou de silence | `id`, `refrigerator_id`, `sensor_id`, `kind`, `status`, `started_at`, `resolved_at`, `trigger_measurement_id`, `resolution_measurement_id`, `threshold_policy_id` |
+| **Incident** | Incident de température ou de perte de mesures du réfrigérateur | `id`, `refrigerator_id`, `sensor_id`, `kind`, `status`, `started_at`, `resolved_at`, `trigger_measurement_id`, `resolution_measurement_id`, `threshold_policy_id` |
 | **IncidentNotification** | Notification individuelle | `id`, `incident_id`, `recipient_id`, `escalation_level`, `trigger_type`, `measurement_id`, `channel`, `destination`, `scheduled_for`, `acknowledgement_deadline`, `delivery_status`, `acknowledgement_status`, `sent_at`, `missed_at`, `attempt_count` |
 | **IncidentAcknowledgement** | Accusé de réception | `id`, `notification_id`, `user_id`, `acknowledged_at` |
 | **IncidentComment** | Commentaire d'opérateur | `id`, `notification_id`, `author_id`, `body`, `created_at` |
 | **AuditEvent** | Événement d'audit append-only | `id`, `actor_user_id` (nullable), `action`, `object_type`, `object_id`, `occurred_at`, `metadata` |
 | **PushDevice** | Jeton de notification mobile (V2) | `id`, `user_id`, `platform`, `token`, `revoked_at` |
 
+Pour un incident de silence, `trigger_measurement_id` et `threshold_policy_id` sont nuls : le déclencheur est l'absence de mesure, et non une valeur de température.
+
 Contraintes structurantes :
 
-- Un seul incident ouvert par réfrigérateur et par type d'incident de température.
-- Un seul incident de silence ouvert par capteur.
+- Un seul incident ouvert par réfrigérateur, tous types confondus.
+- Un incident de silence est déclenché uniquement si tous les capteurs actifs sont sans mesure acceptée depuis 40 minutes.
 - Un seul intervalle ouvert par périmètre (global ou réfrigérateur).
 - Un accusé par notification et par utilisateur.
 - Un commentaire est rattaché à une notification accusée.
@@ -582,7 +584,7 @@ L'ingestion HTTP exige un credential capteur et une clé d'idempotence. Le capte
 | Lot | Contenu | Statut proposé |
 |---|---|---|
 | **Lot 1 — Socle métier** | Modèle de données, ingestion authentifiée et idempotente, seuils, incidents de température, notifications Telegram, accusés et commentaires, chronologie. | Réalisé dans le prototype actuel |
-| **Lot 2 — Complétude backend** | API de lecture des réfrigérateurs et mesures, exports CSV, audit générique, incidents de capteur muet, capacités de gestion N3, adaptateur MQTT, contrat OpenAPI. | Réalisé, sauf dashboard summary (si requis) |
+| **Lot 2 — Complétude backend** | API de lecture des réfrigérateurs et mesures, exports CSV, audit générique, incidents d'absence de mesures, capacités de gestion N3, adaptateur MQTT, contrat OpenAPI. | Réalisé, sauf dashboard summary (si requis) |
 | **Lot 3 — Frontend web** | Interface React, dashboard, historique avec plage de dates, incidents, accusés et commentaires, gestion des rôles à l'affichage. | À planifier après le lot 2 |
 | **Lot 4 — Intégration et démonstration** | Intégration capteur réel, tests de bout en bout, déploiement, documentation, scénario de démonstration. | À planifier |
 | **Lot 5 — Évolutions** | Notification mobile native, analytique avancée, optimisation et industrialisation. | V2 |
@@ -618,8 +620,9 @@ L'ingestion HTTP exige un credential capteur et une clé d'idempotence. Le capte
 | **F10** | Modifier un seuil ou un compte | Un événement d'audit horodaté et attribué est créé. |
 | **F10** | Tenter de modifier ou supprimer un événement d'audit | L'opération est refusée. |
 | **F10** | Connecté en N1, N2 ou N3, ouvrir le journal d'audit | L'accès est refusé ; seul l'administrateur consulte l'audit. |
-| **F11** | Interrompre l'envoi des mesures d'un capteur pendant 40 minutes | Un incident de capteur muet est créé et résolu à la prochaine mesure valide. |
-| **F11** | Reprendre l'envoi après un incident de silence | L'incident de silence est résolu à la prochaine mesure valide. |
+| **F11** | Interrompre un capteur, alors qu'un autre capteur du même réfrigérateur continue d'envoyer des mesures dans la plage | Aucun incident de silence n'est créé. |
+| **F11** | Interrompre tous les capteurs actifs d'un réfrigérateur pendant 40 minutes | Un seul incident de silence est créé pour le réfrigérateur et suit l'escalade standard. |
+| **F11** | Reprendre l'envoi depuis n'importe quel capteur après un incident de silence | L'incident de silence est résolu ; une mesure hors plage ouvre un incident de température distinct, sans chevauchement. |
 | **Sécurité** | Accéder à une API opérateur sans authentification | La requête est rejetée. |
 | **Fiabilité** | Simuler deux ingestions concurrentes pour le même réfrigérateur | Un seul incident ouvert est créé. |
 
@@ -632,7 +635,7 @@ L'ingestion HTTP exige un credential capteur et une clé d'idempotence. Le capte
 | Canal de notification mobile non disponible en V1 | Écart avec la recommandation initiale | Telegram en V1, application mobile en V2 après validation de faisabilité. |
 | Absence d'audit générique | Traçabilité incomplète | Implémenter les événements append-only avant la recette finale. |
 | Accès concurrents sur SQLite | Risque de doublons ou d'incohérences | Utiliser PostgreSQL en production et tester les verrous et contraintes. |
-| Capteur muet non détecté | Perte de surveillance silencieuse | Implémenter F11 et tester le seuil de 40 minutes. |
+| Réfrigérateur sans mesures non détecté | Perte de surveillance silencieuse | Exécuter la détection périodique F11 et vérifier le seuil de 40 minutes pour tous les capteurs actifs. |
 | Broker MQTT mal configuré (anonyme, exposé, sans TLS) | Injection ou interception de mesures | Broker privé et authentifié, `allow_anonymous false` par défaut, TLS hors réseau maîtrisé ; identité validée depuis le topic ; ACL par capteur en V2. |
 | Mesure perdue côté capteur avant réception | Trou dans l'historique | Réessais avec la même clé ; documenter la limite de persistance après redémarrage du capteur. |
 | Volume de données croissant | Lenteur des requêtes | Pagination, indexation, plage de dates bornée, export streamé. |
@@ -645,13 +648,13 @@ L'ingestion HTTP exige un credential capteur et une clé d'idempotence. Le capte
 
 ## 15. Décisions actées et points encore ouverts
 
-### 15.1 Décisions actées (11 décembre 2026)
+### 15.1 Décisions actées (11 et 16 décembre 2026)
 
 | Sujet | Décision |
 |---|---|
 | Transport capteur | MQTT V1 ; broker privé et authentifié ; UUID du capteur dans le topic, validé côté serveur |
 | Sécurité par capteur | Faiblesse acceptée en V1 : compte broker partagé ; credentials et ACL par capteur possibles en V2 |
-| Capteur muet | Incident après 40 minutes sans mesure, résolu à la prochaine mesure valide |
+| Absence de mesure du réfrigérateur (confirmée le 16 décembre) | Incident si tous les capteurs actifs sont sans mesure acceptée pendant 40 minutes ; résolution à la prochaine mesure de n'importe quel capteur |
 | Droits N3 | Toutes les permissions métier : historique, exports, seuils et équipements ; pas de gestion des comptes |
 | Administrateur | Comptes, rôles et exploitation technique via Django admin ; lecture seule sur les incidents |
 | Canal de notification | Telegram en V1 ; application mobile native en V2 |
@@ -690,7 +693,7 @@ Cette section est indicative : elle permet de situer le prototype actuel par rap
 | Dashboard web React et historique | Planifié | Le dashboard actuel est une page de développement statique ; les API de lecture sont prêtes pour le frontend. |
 | Exports CSV | Implémenté | Mesures et incidents filtrés, réservés N3/admin, avec limite de lignes. |
 | Audit générique append-only | Implémenté | Événements immuables pour les changements de seuils, équipements, comptes/rôles, accusés/commentaires, credentials et transitions d'incident ; API réservée à l'administrateur. |
-| Incident de capteur muet | Implémenté | Un incident `SENSOR_SILENT` par capteur après 40 min, résolu à la prochaine mesure valide. |
+| Incident d'absence de mesures | Implémenté | Un incident `SENSOR_SILENT` par réfrigérateur après 40 min sans mesure de tous les capteurs actifs ; résolu à la prochaine mesure acceptée. |
 | Capacités de gestion N3 | Implémenté | Création/modification des réfrigérateurs et capteurs, création des seuils globaux et par réfrigérateur ; pas de gestion des comptes. |
 | Contrat OpenAPI et endpoint utilisateur courant | Implémenté | `GET /api/v1/users/me/`, le schéma (`doc/api/openapi.yaml`) et les données/étapes de smoke-test (`doc/api/smoke-test.md`) sont disponibles ; aucun endpoint de connexion opérateur n'est encore fourni. |
 | Notification mobile native | V2 | Hors périmètre backend actuel. |
@@ -726,7 +729,7 @@ Cette section est indicative : elle permet de situer le prototype actuel par rap
 | Absence de notifications | Remplacé | Escalade N1/N2/N3 avec rappels. |
 | Absence d'export CSV | Remplacé | Export inclus pour N3/admin. |
 | Absence d'audit | Remplacé | Journal d'audit append-only. |
-| Absence de détection de capteur muet | Remplacé | Incident de silence après 40 minutes, règle actée. |
+| Absence de détection de perte de mesures | Remplacé | Incident réfrigérateur après 40 minutes sans mesure de tous les capteurs actifs. |
 | Dashboard avec graphiques | Conservé et étendu | Ajout du filtre de dates, du multi-réfrigérateur et de la consultation mobile. |
 | TP MQTT : broker Mosquitto | Transport V1 retenu | MQTT est le transport du capteur connecté ; HTTP(S) reste le chemin de compatibilité. |
 | TP MQTT : publication toutes les 5 secondes | Non repris | La cadence cible reste 20 minutes ; 5 secondes seulement pour une démonstration courte. |
@@ -741,7 +744,7 @@ Cette section est indicative : elle permet de situer le prototype actuel par rap
 - **Incident :** événement ouvert lorsqu'une mesure sort de l'intervalle autorisé ou lorsqu'un capteur ne donne plus signe de vie.
 - **Escalade :** notification progressive des niveaux 1, 2 et 3 selon le temps écoulé depuis l'ouverture de l'incident.
 - **Accusé de réception (ACK) :** confirmation par un opérateur qu'il a pris connaissance d'une notification.
-- **Capteur muet :** capteur dont aucune mesure n'a été reçue pendant 40 minutes.
+- **Réfrigérateur sans mesure récente :** aucun capteur actif du réfrigérateur n'a transmis de mesure acceptée pendant 40 minutes.
 - **Seuil / intervalle :** bornes minimale et maximale de température autorisées.
 - **Mesure déclenchante :** mesure à l'origine de l'ouverture d'un incident.
 - **Mesure de résolution :** mesure revenue dans la plage et qui clôture l'incident.

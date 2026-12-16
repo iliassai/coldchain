@@ -2,7 +2,7 @@
 
 **Version courte — proposition à valider**
 
-**Version :** 1.3 · **Date :** 11 décembre 2026 · **Équipe :** Cold Chain
+**Version :** 1.4 · **Date :** 16 décembre 2026 · **Équipe :** Cold Chain
 **Document détaillé :** `doc/cahier-des-charges-coldchain-v1.md`
 
 ---
@@ -28,7 +28,7 @@ L'objectif est simple : **ne jamais laisser une dérive de température passer i
 - Exporter les mesures et les incidents en CSV.
 - Gérer les comptes, les rôles et les droits.
 - Tracer les actions significatives dans un journal d'audit.
-- Détecter un capteur muet après 40 minutes sans mesure.
+- Détecter l'absence de mesure au niveau du réfrigérateur après 40 minutes sans transmission de tous ses capteurs actifs.
 
 ---
 
@@ -65,7 +65,13 @@ Mesure hors plage  →  même incident (pas de doublon)
 Mesure dans la plage  →  Incident résolu
 ```
 
-Un seul incident de température ouvert à la fois par réfrigérateur. L'accusé de réception ne clôture pas l'incident.
+Un seul incident ouvert à la fois par réfrigérateur, tous types confondus. L'accusé de réception ne clôture pas l'incident.
+
+### Absence de mesure
+
+- Si au moins un capteur actif publie des mesures, aucun incident de silence n'est créé pour les autres capteurs.
+- Si tous les capteurs actifs sont sans mesure acceptée depuis 40 minutes, un incident est créé pour le réfrigérateur et suit la même escalade que les incidents de température.
+- La première mesure acceptée par n'importe quel capteur résout cet incident. Si elle est hors plage, un incident de température prend le relais sans chevauchement.
 
 ### Escalade
 
@@ -98,7 +104,7 @@ L'accusé de réception n'arrête ni les rappels ni l'escalade. Si l'ordonnanceu
 - Chaque mesure porte une clé d'idempotence : un rejeu ne crée pas de doublon.
 - Les dates de mesure et de réception sont conservées.
 - Une mesure ancienne reste dans l'historique mais ne pilote pas l'état courant.
-- Un capteur muet depuis 40 minutes ouvre un incident de silence.
+- Si tous les capteurs actifs d'un réfrigérateur cessent de transmettre pendant 40 minutes, un incident de silence est ouvert pour ce réfrigérateur.
 
 ---
 
@@ -116,7 +122,7 @@ L'accusé de réception n'arrête ni les rappels ni l'escalade. Si l'ordonnanceu
 | F8 | Export CSV | Must | Mesures et incidents filtrés. |
 | F9 | Comptes | Must | Création, modification, désactivation et rôles. |
 | F10 | Audit | Must | Journal append-only des actions significatives. |
-| F11 | Capteur muet | Must | Incident après 40 min sans mesure. |
+| F11 | Perte de mesures du réfrigérateur | Must | Incident après 40 min sans mesure de tous les capteurs actifs. |
 
 ---
 
@@ -150,7 +156,7 @@ L'accusé de réception n'arrête ni les rappels ni l'escalade. Si l'ordonnanceu
 - Interface web React avec filtre de dates.
 - Exports CSV.
 - Journal d'audit générique.
-- Incident de capteur muet.
+- Incident de réfrigérateur sans mesure récente.
 - Permissions métier du N3 (seuils, équipements, historique, exports).
 - Adaptateur MQTT V1 (transport requis, non implémenté).
 - Vérification PostgreSQL, choix de l'hébergement hors PythonAnywhere et documentation finale.
@@ -159,10 +165,10 @@ L'accusé de réception n'arrête ni les rappels ni l'escalade. Si l'ordonnanceu
 
 ## 8. Décisions actées et points ouverts
 
-**Acté le 11 décembre 2026 :**
+**Décisions confirmées les 11 et 16 décembre 2026 :**
 
 - Telegram en V1 ; application mobile native en V2.
-- Incident de capteur muet après 40 minutes, résolu à la prochaine mesure valide.
+- Incident après 40 minutes sans mesure de tous les capteurs actifs, résolu à la prochaine mesure acceptée de n'importe quel capteur.
 - N3 : toutes les permissions métier (seuils, équipements, historique, exports), sans gestion des comptes.
 - Administrateur : comptes, rôles et assistance technique via Django admin ; lecture seule sur les incidents.
 - MQTT V1 : broker privé et authentifié, UUID du capteur validé côté serveur, compte partagé accepté ; credentials par capteur en V2.
@@ -181,7 +187,7 @@ L'accusé de réception n'arrête ni les rappels ni l'escalade. Si l'ordonnanceu
 ## 9. Prochaines étapes
 
 1. Valider ce cahier des charges et les points ouverts ci-dessus.
-2. Compléter le backend : lecture, dashboard, CSV, audit, capteur muet, permissions N3.
+2. Compléter le backend : lecture, dashboard, CSV, audit, absence de mesures du réfrigérateur, permissions N3.
 3. Implémenter l'adaptateur MQTT V1 et le frontend React.
 4. Tester de bout en bout, choisir l'hébergement, déployer et préparer la démonstration.
 

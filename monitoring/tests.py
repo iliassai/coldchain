@@ -988,6 +988,15 @@ class RefrigeratorReadAPITests(MonitoringFactoryMixin, TestCase):
             test_run_id=uuid.uuid4(),
         )
         inactive = Refrigerator.objects.create(name="Retired room", is_active=False)
+        trigger = Measurement.objects.get(sensor=self.sensor, external_id="older")
+        Incident.objects.create(
+            refrigerator=self.fridge,
+            sensor=self.sensor,
+            status=Incident.Status.OPEN,
+            started_at=trigger.measured_at,
+            trigger_measurement=trigger,
+            threshold_policy=local_policy,
+        )
 
         self.authenticate("OPERATOR_1")
         response = self.client.get("/api/v1/refrigerators/")
@@ -1001,7 +1010,9 @@ class RefrigeratorReadAPITests(MonitoringFactoryMixin, TestCase):
         self.assertEqual(row["threshold_policy"]["min_temperature"], "1.00")
         self.assertEqual(row["threshold_policy"]["max_temperature"], "5.00")
         self.assertEqual(row["latest_reading"]["temperature"], "4.00")
+        self.assertEqual(row["open_incident_count"], 1)
         self.assertFalse(rows[str(inactive.pk)]["is_active"])
+        self.assertEqual(rows[str(inactive.pk)]["open_incident_count"], 0)
 
     def test_list_returns_null_threshold_and_reading_when_none_exist(self):
         ThresholdPolicy.objects.all().delete()
@@ -1070,6 +1081,64 @@ class RefrigeratorReadAPITests(MonitoringFactoryMixin, TestCase):
         self.assertEqual(with_test.data["count"], 3)
         self.assertTrue(any(row["is_test"] for row in with_test.data["results"]))
 
+    def test_measurement_summary_groups_all_live_readings_and_calculates_statistics(self):
+        base = timezone.now().replace(microsecond=0)
+        first = self.make_measurement(self.sensor, "summary-first", Decimal("2.00"), base + timedelta(minutes=1))
+        second = self.make_measurement(self.sensor, "summary-second", Decimal("4.00"), base + timedelta(minutes=20))
+        third = self.make_measurement(self.sensor, "summary-third", Decimal("10.00"), base + timedelta(minutes=35))
+        first.humidity = Decimal("40.00")
+        first.save(update_fields=("humidity",))
+        second.humidity = Decimal("60.00")
+        second.save(update_fields=("humidity",))
+        third.humidity = None
+        third.save(update_fields=("humidity",))
+        self.make_measurement(
+            self.sensor, "summary-test", Decimal("99.00"), base + timedelta(minutes=10),
+            is_test=True, test_run_id=uuid.uuid4(),
+        )
+        other_fridge = Refrigerator.objects.create(name="Summary other room")
+        other_sensor = Sensor.objects.create(refrigerator=other_fridge, name="DHT11")
+        Measurement.objects.create(
+            sensor=other_sensor,
+            threshold_policy=self.policy,
+            external_id="summary-other-fridge",
+            temperature=Decimal("88.00"),
+            humidity=Decimal("90.00"),
+            measured_at=base + timedelta(minutes=10),
+        )
+
+        self.authenticate("ADMIN")
+        response = self.client.get(
+            f"/api/v1/refrigerators/{self.fridge.pk}/measurements/summary/",
+            {"from": base.isoformat(), "to": (base + timedelta(hours=24)).isoformat()},
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["count"], 3)
+        self.assertEqual(response.data["bucket_seconds"], 30 * 60)
+        self.assertEqual(len(response.data["results"]), 2)
+        first_bucket, second_bucket = response.data["results"]
+        self.assertEqual(
+            {key: first_bucket["temperature"][key] for key in ("count", "average", "median", "min", "max")},
+            {"count": 2, "average": "3.00", "median": "3.00", "min": "2.00", "max": "4.00"},
+        )
+        self.assertEqual(
+            {key: first_bucket["humidity"][key] for key in ("count", "average", "median", "min", "max")},
+            {"count": 2, "average": "50.00", "median": "50.00", "min": "40.00", "max": "60.00"},
+        )
+        self.assertTrue(first_bucket["temperature"]["first_at"].startswith(first.measured_at.strftime("%Y-%m-%dT%H:%M:%S")))
+        self.assertTrue(first_bucket["temperature"]["last_at"].startswith(second.measured_at.strftime("%Y-%m-%dT%H:%M:%S")))
+        self.assertEqual(second_bucket["temperature"]["median"], "10.00")
+        self.assertEqual(second_bucket["temperature"]["first_at"], second_bucket["temperature"]["last_at"])
+        self.assertTrue(second_bucket["temperature"]["first_at"].startswith(third.measured_at.strftime("%Y-%m-%dT%H:%M:%S")))
+        self.assertIsNone(second_bucket["humidity"])
+        coarse = self.client.get(
+            f"/api/v1/refrigerators/{self.fridge.pk}/measurements/summary/",
+            {"from": base.isoformat(), "to": (base + timedelta(days=7)).isoformat()},
+        )
+        self.assertEqual(coarse.data["bucket_seconds"], 3 * 60 * 60)
+        self.assertEqual(coarse.data["count"], 3)
+
     def test_level_one_and_two_can_read_latest_but_not_history(self):
         for role in ("OPERATOR_1", "OPERATOR_2"):
             with self.subTest(role=role):
@@ -1080,6 +1149,10 @@ class RefrigeratorReadAPITests(MonitoringFactoryMixin, TestCase):
                 )
                 self.assertEqual(
                     self.client.get(f"/api/v1/refrigerators/{self.fridge.pk}/measurements/").status_code,
+                    403,
+                )
+                self.assertEqual(
+                    self.client.get(f"/api/v1/refrigerators/{self.fridge.pk}/measurements/summary/").status_code,
                     403,
                 )
 
@@ -1103,6 +1176,12 @@ class RefrigeratorReadAPITests(MonitoringFactoryMixin, TestCase):
         )
 
         self.assertEqual(response.status_code, 400)
+        summary_url = f"/api/v1/refrigerators/{self.fridge.pk}/measurements/summary/"
+        self.assertEqual(self.client.get(summary_url).status_code, 400)
+        self.assertEqual(
+            self.client.get(summary_url, {"from": base.isoformat(), "to": (base - timedelta(hours=1)).isoformat()}).status_code,
+            400,
+        )
 
 
 class MqttIngestHandlerTests(MonitoringFactoryMixin, TestCase):
@@ -1519,6 +1598,14 @@ class SilentSensorTests(MonitoringFactoryMixin, TestCase):
         self.assertEqual(detect_silent_sensors(now=self.now), 0)
         self.assertFalse(Incident.objects.exists())
 
+    def test_never_reporting_sensor_opens_incident_without_a_threshold(self):
+        self.policy.delete()
+
+        self.assertEqual(detect_silent_sensors(now=self.now + timedelta(minutes=41)), 1)
+        incident = Incident.objects.get(kind=Incident.Kind.SENSOR_SILENT)
+        self.assertIsNone(incident.threshold_policy)
+        self.assertIsNone(incident.trigger_measurement)
+
     def test_incident_opens_at_timeout_anchored_to_last_seen(self):
         last_seen = self.now - timedelta(minutes=40)
         self.make_baseline(self.sensor, last_seen_at=last_seen)
@@ -1541,16 +1628,45 @@ class SilentSensorTests(MonitoringFactoryMixin, TestCase):
             Incident.objects.filter(kind=Incident.Kind.SENSOR_SILENT).count(), 1
         )
 
-    def test_each_silent_sensor_in_a_refrigerator_gets_its_own_incident(self):
+    def test_recent_sensor_prevents_refrigerator_silence_incident(self):
         second = Sensor.objects.create(refrigerator=self.fridge, name="DHT22")
         self.make_baseline(self.sensor, last_seen_at=self.now - timedelta(minutes=41))
-        self.make_baseline(second, last_seen_at=self.now - timedelta(minutes=41))
+        self.make_baseline(second, last_seen_at=self.now - timedelta(minutes=10))
 
-        self.assertEqual(detect_silent_sensors(now=self.now), 2)
+        self.assertEqual(detect_silent_sensors(now=self.now), 0)
         self.assertEqual(
             Incident.objects.filter(kind=Incident.Kind.SENSOR_SILENT, status=Incident.Status.OPEN).count(),
-            2,
+            0,
         )
+
+    def test_all_active_sensors_silent_create_one_fridge_incident(self):
+        second = Sensor.objects.create(refrigerator=self.fridge, name="DHT22")
+        self.make_baseline(self.sensor, last_seen_at=self.now - timedelta(minutes=45))
+        self.make_baseline(second, last_seen_at=self.now - timedelta(minutes=41))
+
+        self.assertEqual(detect_silent_sensors(now=self.now), 1)
+        self.assertEqual(
+            Incident.objects.filter(refrigerator=self.fridge, status=Incident.Status.OPEN).count(),
+            1,
+        )
+        incident = Incident.objects.get(kind=Incident.Kind.SENSOR_SILENT, status=Incident.Status.OPEN)
+        self.assertEqual(incident.started_at, self.now - timedelta(minutes=1))
+
+    def test_database_rejects_a_second_open_incident_for_the_same_fridge(self):
+        self.open_silence_incident()
+        measurement = self.make_baseline(self.sensor, last_seen_at=self.now, temperature=Decimal("9.00"))
+
+        with self.assertRaises(IntegrityError):
+            with transaction.atomic():
+                Incident.objects.create(
+                    refrigerator=self.fridge,
+                    sensor=self.sensor,
+                    kind=Incident.Kind.TEMPERATURE_OUT_OF_RANGE,
+                    status=Incident.Status.OPEN,
+                    started_at=self.now,
+                    trigger_measurement=measurement,
+                    threshold_policy=self.policy,
+                )
 
     def test_never_seen_inactive_sensor_and_inactive_refrigerator_are_skipped(self):
         self.assertEqual(detect_silent_sensors(now=self.now), 0)
@@ -1597,9 +1713,9 @@ class SilentSensorTests(MonitoringFactoryMixin, TestCase):
         incident.refresh_from_db()
         self.assertEqual(incident.status, Incident.Status.OPEN)
 
-    def test_reading_from_another_sensor_does_not_resolve_silence(self):
-        second = Sensor.objects.create(refrigerator=self.fridge, name="DHT22")
+    def test_reading_from_any_sensor_resolves_refrigerator_silence(self):
         incident = self.open_silence_incident()
+        second = Sensor.objects.create(refrigerator=self.fridge, name="DHT22")
 
         record_measurement(
             sensor_id=second.pk,
@@ -1609,7 +1725,7 @@ class SilentSensorTests(MonitoringFactoryMixin, TestCase):
         )
 
         incident.refresh_from_db()
-        self.assertEqual(incident.status, Incident.Status.OPEN)
+        self.assertEqual(incident.status, Incident.Status.RESOLVED)
 
     def test_out_of_range_recovery_also_opens_a_temperature_incident(self):
         incident = self.open_silence_incident()
@@ -1623,12 +1739,14 @@ class SilentSensorTests(MonitoringFactoryMixin, TestCase):
 
         incident.refresh_from_db()
         self.assertEqual(incident.status, Incident.Status.RESOLVED)
-        self.assertTrue(
-            Incident.objects.filter(
-                kind=Incident.Kind.TEMPERATURE_OUT_OF_RANGE,
-                status=Incident.Status.OPEN,
-            ).exists()
+        self.assertEqual(
+            Incident.objects.filter(refrigerator=self.fridge, status=Incident.Status.OPEN).count(), 1
         )
+        self.assertTrue(Incident.objects.filter(
+            refrigerator=self.fridge,
+            kind=Incident.Kind.TEMPERATURE_OUT_OF_RANGE,
+            status=Incident.Status.OPEN,
+        ).exists())
 
     def test_silence_incident_is_serialized_and_exported_without_trigger_reading(self):
         incident = self.open_silence_incident()
@@ -1663,8 +1781,8 @@ class SilentSensorTests(MonitoringFactoryMixin, TestCase):
         self.assertGreaterEqual(result["sent"], 1)
         notification = IncidentNotification.objects.get(incident=incident, recipient=recipient)
         self.assertEqual(notification.escalation_level, 1)
-        self.assertIn("sensor silent", _notification_text(notification).lower())
-        self.assertIn(self.sensor.name, _notification_text(notification))
+        self.assertIn("no readings", _notification_text(notification).lower())
+        self.assertIn(self.fridge.name, _notification_text(notification))
 
         record_measurement(
             sensor_id=self.sensor.pk,
@@ -1678,7 +1796,7 @@ class SilentSensorTests(MonitoringFactoryMixin, TestCase):
             recipient=recipient,
             trigger_type=IncidentNotification.TriggerType.MEASUREMENT,
         )
-        self.assertIn("sensor recovered", _notification_text(recovery).lower())
+        self.assertIn("monitoring resumed", _notification_text(recovery).lower())
         self.assertIn(self.sensor.name, _notification_text(recovery))
 
 

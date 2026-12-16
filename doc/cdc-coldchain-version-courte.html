@@ -230,8 +230,8 @@ em { color: #475569; }
   <p class="subtitle">Supervision de la chaîne du froid, détection d'incidents et gestion des alertes</p>
   <p class="badge">Version courte · Proposition à valider</p>
   <div class="meta">
-    <span>Version 1.3</span>
-    <span>10 décembre 2026</span>
+    <span>Version 1.4</span>
+    <span>16 décembre 2026</span>
     <span>Équipe Cold Chain</span>
   </div>
 </header>
@@ -252,7 +252,7 @@ em { color: #475569; }
 <li>Exporter les mesures et les incidents en CSV.</li>
 <li>Gérer les comptes, les rôles et les droits.</li>
 <li>Tracer les actions significatives dans un journal d'audit.</li>
-<li>Détecter un capteur muet après 40 minutes sans mesure.</li>
+<li>Détecter l'absence de mesure au niveau du réfrigérateur après 40 minutes sans transmission de tous ses capteurs actifs.</li>
 </ul>
 <hr />
 <h2>3. Acteurs et droits</h2>
@@ -346,7 +346,13 @@ em { color: #475569; }
 Mesure hors plage  →  même incident (pas de doublon)
 Mesure dans la plage  →  Incident résolu
 </code></pre>
-<p>Un seul incident de température ouvert à la fois par réfrigérateur. L'accusé de réception ne clôture pas l'incident.</p>
+<p>Un seul incident ouvert à la fois par réfrigérateur, tous types confondus. L'accusé de réception ne clôture pas l'incident.</p>
+<h3>Absence de mesure</h3>
+<ul>
+<li>Si au moins un capteur actif publie des mesures, aucun incident de silence n'est créé pour les autres capteurs.</li>
+<li>Si tous les capteurs actifs sont sans mesure acceptée depuis 40 minutes, un incident est créé pour le réfrigérateur et suit la même escalade que les incidents de température.</li>
+<li>La première mesure acceptée par n'importe quel capteur résout cet incident. Si elle est hors plage, un incident de température prend le relais sans chevauchement.</li>
+</ul>
 <h3>Escalade</h3>
 <table>
 <thead>
@@ -396,7 +402,7 @@ Mesure dans la plage  →  Incident résolu
 <li>Chaque mesure porte une clé d'idempotence : un rejeu ne crée pas de doublon.</li>
 <li>Les dates de mesure et de réception sont conservées.</li>
 <li>Une mesure ancienne reste dans l'historique mais ne pilote pas l'état courant.</li>
-<li>Un capteur muet depuis 40 minutes ouvre un incident de silence.</li>
+<li>Si tous les capteurs actifs d'un réfrigérateur cessent de transmettre pendant 40 minutes, un incident de silence est ouvert pour ce réfrigérateur.</li>
 </ul>
 <hr />
 <h2>5. Exigences fonctionnelles</h2>
@@ -472,9 +478,9 @@ Mesure dans la plage  →  Incident résolu
 </tr>
 <tr>
 <td>F11</td>
-<td>Capteur muet</td>
+<td>Perte de mesures du réfrigérateur</td>
 <td style="text-align: center;">Must</td>
-<td>Incident après 40 min sans mesure.</td>
+<td>Incident après 40 min sans mesure de tous les capteurs actifs.</td>
 </tr>
 </tbody>
 </table>
@@ -507,17 +513,17 @@ Mesure dans la plage  →  Incident résolu
 <li>Interface web React avec filtre de dates.</li>
 <li>Exports CSV.</li>
 <li>Journal d'audit générique.</li>
-<li>Incident de capteur muet.</li>
+<li>Incident de réfrigérateur sans mesure récente.</li>
 <li>Permissions métier du N3 (seuils, équipements, historique, exports).</li>
 <li>Adaptateur MQTT V1 (transport requis, non implémenté).</li>
 <li>Vérification PostgreSQL, choix de l'hébergement hors PythonAnywhere et documentation finale.</li>
 </ul>
 <hr />
 <h2>8. Décisions actées et points ouverts</h2>
-<p><strong>Acté le 11 décembre 2026 :</strong></p>
+<p><strong>Décisions confirmées les 11 et 16 décembre 2026 :</strong></p>
 <ul>
 <li>Telegram en V1 ; application mobile native en V2.</li>
-<li>Incident de capteur muet après 40 minutes, résolu à la prochaine mesure valide.</li>
+<li>Incident après 40 minutes sans mesure de tous les capteurs actifs, résolu à la prochaine mesure acceptée de n'importe quel capteur.</li>
 <li>N3 : toutes les permissions métier (seuils, équipements, historique, exports), sans gestion des comptes.</li>
 <li>Administrateur : comptes, rôles et assistance technique via Django admin ; lecture seule sur les incidents.</li>
 <li>MQTT V1 : broker privé et authentifié, UUID du capteur validé côté serveur, compte partagé accepté ; credentials par capteur en V2.</li>
@@ -535,7 +541,7 @@ Mesure dans la plage  →  Incident résolu
 <h2>9. Prochaines étapes</h2>
 <ol>
 <li>Valider ce cahier des charges et les points ouverts ci-dessus.</li>
-<li>Compléter le backend : lecture, dashboard, CSV, audit, capteur muet, permissions N3.</li>
+<li>Compléter le backend : lecture, dashboard, CSV, audit, absence de mesures du réfrigérateur, permissions N3.</li>
 <li>Implémenter l'adaptateur MQTT V1 et le frontend React.</li>
 <li>Tester de bout en bout, choisir l'hébergement, déployer et préparer la démonstration.</li>
 </ol>

@@ -1,3 +1,5 @@
+import base64
+
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 from rest_framework.test import APIClient
@@ -128,6 +130,17 @@ class CurrentUserAPITests(TestCase):
 
     def test_unauthenticated_request_gets_401(self):
         response = APIClient().get(self.url)
+
+        self.assertEqual(response.status_code, 401)
+        self.assertNotIn("Basic", response.get("WWW-Authenticate", ""))
+
+    def test_basic_auth_is_not_accepted(self):
+        user = get_user_model().objects.create_user("admin@example.com", "safe-password", role="ADMIN")
+        token = base64.b64encode(f"{user.email}:safe-password".encode()).decode()
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Basic {token}")
+
+        response = client.get(self.url)
 
         self.assertEqual(response.status_code, 401)
 

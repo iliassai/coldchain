@@ -96,8 +96,8 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 
 ### 7. Silent sensor detection and operational readiness
 
-- [x] Confirm scope: one silence incident per sensor after 40 minutes without an accepted reading; resolve on that sensor's next valid reading and use the existing operator escalation ladder.
-- [x] Implement sensor-specific silence incidents and tests. Their trigger has no measurement; a recovery reading may also open a separate temperature incident if it is out of range.
+- [x] Initial scope: one silence incident per sensor (superseded on 16 December 2026 by refrigerator-level detection).
+- [x] Implemented refrigerator-level silence detection: open only when all active sensors have been silent for 40 minutes; any sensor's next accepted reading resolves it, and an out-of-range reading transitions to a temperature incident without overlap.
 - [x] Add liveness/readiness endpoints, structured logging, and operational notes for backups, migrations, and credential rotation. See [operations.md](operations.md).
 - [ ] Verify worker and API behavior after restart and during provider/database/queue failure conditions.
 - [x] Run PostgreSQL integration tests for row locking and database-specific constraints; see [operations.md](operations.md) and [progress.md](progress.md).
@@ -138,7 +138,7 @@ Run the complete test suite after each task and before merge. Tests should use D
 - **MQTT adapter (V1):** a valid topic UUID is accepted through the shared service; unknown/inactive sensor UUIDs, malformed topics, and unauthorized broker access are rejected; duplicate keys do not duplicate measurements or incidents; malformed payloads are rejected; the topic is never treated as a password; the adapter does not write legacy `Dht11` rows directly or auto-create sensors.
 - **Failure handling:** queue publication failure leaves durable work discoverable; provider retry/failure is recorded; an ambiguous provider timeout follows the documented at-least-once behavior; worker restart recovers due tasks.
 - **Exports and monitoring:** date and refrigerator filters are honored; limits/pagination apply; CSV headers/rows are correct; unauthorized export is denied; dashboard aggregates match stored measurements/incidents.
-- **Silent sensor, if included:** no incident before the agreed timeout, one incident when timeout passes, no duplicates on repeated scheduler runs, and resolution after sensor recovery.
+- **Refrigerator silence:** no incident while any active sensor reports within 40 minutes; one incident when all are stale; no duplicates on repeated scheduler runs; resolution after any sensor reports again.
 
 ### Merge gate commands
 

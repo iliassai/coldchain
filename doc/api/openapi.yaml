@@ -147,6 +147,7 @@ paths:
                     sensors: [{id: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee, name: DHT11-Demo-1, is_active: true, last_seen_at: '2026-12-11T11:40:00Z'}]
                     threshold_policy: {id: 11111111-2222-4333-8444-555566667777, refrigerator: null, min_temperature: '2.00', max_temperature: '8.00', effective_from: '2026-12-10T00:00:00Z'}
                     latest_reading: {temperature: '4.60', humidity: '55.00', measured_at: '2026-12-11T11:40:00Z', received_at: '2026-12-11T11:40:03Z'}
+                    open_incident_count: 0
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
     post:
@@ -215,6 +216,26 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/MeasurementHistoryPage'}
               example: {count: 1, next: null, previous: null, results: [{id: 99999999-8888-4777-8666-555544443333, sensor: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee, temperature: '4.70', humidity: '54.00', measured_at: '2026-12-11T12:00:00Z', received_at: '2026-12-11T12:00:03Z', is_test: false, test_run_id: null}]}
+        '400': {$ref: '#/components/responses/ValidationError'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /api/v1/refrigerators/{refrigerator_id}/measurements/summary/:
+    parameters: [{$ref: '#/components/parameters/RefrigeratorId'}]
+    get:
+      tags: [Monitoring]
+      summary: Read complete adaptive measurement summaries for charts (ADMIN or OPERATOR_3)
+      security: [{basicAuth: []}, {sessionCookie: []}]
+      parameters:
+        - {name: from, in: query, required: true, schema: {type: string, format: date-time}, description: Inclusive ISO 8601 lower bound; timezone required}
+        - {name: to, in: query, required: true, schema: {type: string, format: date-time}, description: Inclusive ISO 8601 upper bound; timezone required}
+        - {name: include_test, in: query, schema: {type: boolean, default: false}}
+      responses:
+        '200':
+          description: Complete non-empty time buckets with per-metric count, average, median, minimum, and maximum
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/MeasurementSummary'}
+              example: {count: 2, bucket_seconds: 1800, results: [{start: '2026-12-11T12:00:00Z', end: '2026-12-11T12:30:00Z', count: 2, temperature: {count: 2, average: '4.70', median: '4.70', min: '4.60', max: '4.80', first_at: '2026-12-11T12:04:00Z', last_at: '2026-12-11T12:24:00Z'}, humidity: {count: 2, average: '54.00', median: '54.00', min: '53.00', max: '55.00', first_at: '2026-12-11T12:04:00Z', last_at: '2026-12-11T12:24:00Z'}}]}
         '400': {$ref: '#/components/responses/ValidationError'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -614,7 +635,7 @@ components:
         resolved_at: {type: [string, 'null'], format: date-time}
         trigger_measurement: {type: [object, 'null']}
         resolution_measurement: {type: [object, 'null']}
-        threshold_policy: {type: object}
+        threshold_policy: {type: [object, 'null']}
     Error:
       type: object
       properties:
@@ -626,6 +647,31 @@ components:
         next: {type: [string, 'null'], format: uri}
         previous: {type: [string, 'null'], format: uri}
         results: {type: array, items: {$ref: '#/components/schemas/MeasurementHistory'}}
+    MeasurementSummary:
+      type: object
+      properties:
+        count: {type: integer}
+        bucket_seconds: {type: integer}
+        results:
+          type: array
+          items:
+            type: object
+            properties:
+              start: {type: string, format: date-time}
+              end: {type: string, format: date-time}
+              count: {type: integer}
+              temperature: {$ref: '#/components/schemas/MeasurementStatistics'}
+              humidity: {anyOf: [{$ref: '#/components/schemas/MeasurementStatistics'}, {type: 'null'}]}
+    MeasurementStatistics:
+      type: object
+      properties:
+        count: {type: integer}
+        average: {type: string}
+        median: {type: string}
+        min: {type: string}
+        max: {type: string}
+        first_at: {type: string, format: date-time}
+        last_at: {type: string, format: date-time}
     Acknowledgement:
       type: object
       properties:

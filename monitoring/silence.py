@@ -1,9 +1,4 @@
-"""Silent-sensor detection.
-
-A sensor is silent when it has produced no accepted live reading for the
-configured timeout (40 minutes in V1). At most one open silence incident exists
-per sensor; the next accepted reading resolves it inside ``record_measurement``.
-"""
+"""Detect when a refrigerator has no recent measurements from any active sensor."""
 
 from datetime import timedelta
 
@@ -13,7 +8,8 @@ from django.utils import timezone
 
 from audit.services import record_audit_event
 
-from .models import Incident, Measurement, Refrigerator, Sensor
+from .models import Incident, Refrigerator, Sensor
+from .services import effective_threshold_policy
 
 
 def silence_timeout():
@@ -21,56 +17,38 @@ def silence_timeout():
 
 
 def detect_silent_sensors(*, now=None):
-    """Open one silence incident per currently silent sensor. Returns the count opened."""
+    """Open one silence incident per refrigerator when all active sensors are stale."""
     now = now or timezone.now()
     timeout = silence_timeout()
-    candidate_ids = list(
-        Sensor.objects.filter(
-            is_active=True,
-            refrigerator__is_active=True,
-            last_seen_at__isnull=False,
-        ).values_list("pk", flat=True)
-    )
+    refrigerator_ids = Refrigerator.objects.filter(is_active=True).values_list("pk", flat=True)
     created_count = 0
-    for sensor_id in candidate_ids:
+    for refrigerator_id in refrigerator_ids.iterator():
         try:
             with transaction.atomic():
-                # Ingestion locks the refrigerator row, so taking the same lock
-                # keeps detection from opening an incident for a sensor that has
-                # just reported.
-                sensor = Sensor.objects.select_related("refrigerator").get(pk=sensor_id)
-                Refrigerator.objects.select_for_update().get(pk=sensor.refrigerator_id)
-                sensor = Sensor.objects.select_related("refrigerator").get(pk=sensor_id)
-                if not sensor.is_active or not sensor.refrigerator.is_active or sensor.last_seen_at is None:
+                refrigerator = Refrigerator.objects.select_for_update().get(pk=refrigerator_id)
+                sensors = list(Sensor.objects.filter(refrigerator=refrigerator, is_active=True))
+                if not refrigerator.is_active or not sensors:
                     continue
-
-                silence_started_at = sensor.last_seen_at + timeout
+                latest_activity = max(sensor.last_seen_at or sensor.created_at for sensor in sensors)
+                silence_started_at = latest_activity + timeout
                 if now < silence_started_at:
                     continue
                 if Incident.objects.filter(
-                    sensor=sensor,
-                    kind=Incident.Kind.SENSOR_SILENT,
+                    refrigerator=refrigerator,
                     status=Incident.Status.OPEN,
                     is_test=False,
                 ).exists():
                     continue
-
-                latest = (
-                    Measurement.objects.filter(sensor=sensor, is_test=False)
-                    .order_by("-measured_at", "-received_at")
-                    .first()
-                )
-                if latest is None:
-                    continue
-
+                policy = effective_threshold_policy(refrigerator.pk, silence_started_at)
+                sensor = max(sensors, key=lambda candidate: candidate.last_seen_at or candidate.created_at)
                 incident = Incident.objects.create(
-                    refrigerator=sensor.refrigerator,
+                    refrigerator=refrigerator,
                     sensor=sensor,
                     kind=Incident.Kind.SENSOR_SILENT,
                     status=Incident.Status.OPEN,
                     started_at=silence_started_at,
                     trigger_measurement=None,
-                    threshold_policy=latest.threshold_policy,
+                    threshold_policy=policy,
                     is_test=False,
                 )
                 record_audit_event(
@@ -81,12 +59,12 @@ def detect_silent_sensors(*, now=None):
                     metadata={
                         "kind": incident.kind,
                         "refrigerator": str(incident.refrigerator_id),
-                        "sensor": str(incident.sensor_id),
+                        "active_sensor_count": len(sensors),
                         "started_at": incident.started_at.isoformat(),
                     },
                 )
         except IntegrityError:
-            # Another worker won the one-open-silence-incident race.
+            # Ingestion or another worker opened an incident while this ran.
             continue
         created_count += 1
     return created_count

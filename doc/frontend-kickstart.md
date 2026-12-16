@@ -58,7 +58,7 @@ stale/older measurement   →  does NOT resolve
 
 ### Silent sensor
 
-- One incident per sensor after **40 minutes** without an accepted reading.
+- One refrigerator-level silence incident only after **all active sensors** have had no accepted reading for 40 minutes. Any sensor's next accepted reading resolves it.
 - Resolves on that sensor's next valid reading.
 - Uses the same escalation ladder.
 
@@ -242,7 +242,7 @@ Example point:
 
 - One open temperature incident on "Vaccins A": started `2026-12-11T09:20:00Z`, trigger reading 9.7 °C, threshold 2.00–8.00.
 - One resolved incident on "Insuline": started and resolved, to demo history for N3/admin.
-- One silence incident on "Sérums": `kind: "SENSOR_SILENT"` if the backend exposes it, otherwise use a UI-level state and mark the type as pending.
+- A `SENSOR_SILENT` incident means the refrigerator has received no readings from any active sensor for 40 minutes. Display it as a refrigerator-level monitoring interruption, not as an individual sensor fault.
 
 Timeline should include at least:
 
