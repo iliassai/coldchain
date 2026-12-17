@@ -96,7 +96,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/User'}
-              example: {id: 12, email: n3@coldchain.test, full_name: Demo Operator N3, role: OPERATOR_3, is_active: true}
+              example: {id: 12, email: n3@coldchain.test, full_name: Demo Direction, role: CEO, is_active: true}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
   /api/v1/ingest/measurements/:
@@ -152,7 +152,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
     post:
       tags: [Management]
-      summary: Create a refrigerator (ADMIN or OPERATOR_3)
+      summary: Create a refrigerator (Django superuser or CEO profile)
       security: [{basicAuth: []}, {sessionCookie: []}]
       requestBody:
         required: true
@@ -184,7 +184,7 @@ paths:
         '404': {$ref: '#/components/responses/NotFound'}
     patch:
       tags: [Management]
-      summary: Update refrigerator fields (ADMIN or OPERATOR_3)
+      summary: Update refrigerator fields (Django superuser or CEO profile)
       security: [{basicAuth: []}, {sessionCookie: []}]
       requestBody:
         required: true
@@ -201,7 +201,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/RefrigeratorId'}]
     get:
       tags: [Monitoring]
-      summary: Read bounded-by-filter measurement history (ADMIN or OPERATOR_3)
+      summary: Read measurement history for any authenticated human account
       security: [{basicAuth: []}, {sessionCookie: []}]
       parameters:
         - {name: from, in: query, schema: {type: string, format: date-time}, description: Inclusive ISO 8601 lower bound; timezone required}
@@ -223,7 +223,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/RefrigeratorId'}]
     get:
       tags: [Monitoring]
-      summary: Read complete adaptive measurement summaries for charts (ADMIN or OPERATOR_3)
+      summary: Read adaptive temperature and humidity chart summaries for any authenticated human account
       security: [{basicAuth: []}, {sessionCookie: []}]
       parameters:
         - {name: from, in: query, required: true, schema: {type: string, format: date-time}, description: Inclusive ISO 8601 lower bound; timezone required}
@@ -243,7 +243,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/RefrigeratorId'}]
     post:
       tags: [Management]
-      summary: Register a sensor (ADMIN or OPERATOR_3)
+      summary: Register a sensor (Django superuser or CEO profile)
       security: [{basicAuth: []}, {sessionCookie: []}]
       requestBody:
         required: true
@@ -262,7 +262,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/SensorId'}]
     patch:
       tags: [Management]
-      summary: Update sensor name or active state (ADMIN or OPERATOR_3)
+      summary: Update sensor name or active state (Django superuser or CEO profile)
       security: [{basicAuth: []}, {sessionCookie: []}]
       requestBody:
         required: true
@@ -278,7 +278,7 @@ paths:
   /api/v1/threshold-policies/:
     post:
       tags: [Management]
-      summary: Create or replace a global threshold policy (ADMIN or OPERATOR_3)
+      summary: Create or replace a global threshold policy (Django superuser or CEO profile)
       security: [{basicAuth: []}, {sessionCookie: []}]
       requestBody:
         required: true
@@ -294,7 +294,7 @@ paths:
     parameters: [{$ref: '#/components/parameters/RefrigeratorId'}]
     post:
       tags: [Management]
-      summary: Create or replace a refrigerator-specific threshold policy (ADMIN or OPERATOR_3)
+      summary: Create or replace a refrigerator-specific threshold policy (Django superuser or CEO profile)
       security: [{basicAuth: []}, {sessionCookie: []}]
       requestBody:
         required: true
@@ -316,14 +316,14 @@ paths:
         - {name: status, in: query, schema: {type: string, enum: [OPEN, RESOLVED], default: OPEN}}
         - {name: kind, in: query, schema: {type: string, enum: [TEMPERATURE_OUT_OF_RANGE, SENSOR_SILENT]}}
         - {name: refrigerator, in: query, schema: {type: string, format: uuid}}
-        - {name: from, in: query, schema: {type: string, format: date-time}}
-        - {name: to, in: query, schema: {type: string, format: date-time}}
+        - {name: from, in: query, schema: {type: string, format: date-time}, description: Inclusive lower bound for incident start time}
+        - {name: to, in: query, schema: {type: string, format: date-time}, description: Inclusive upper bound for incident start time}
         - {name: include_test, in: query, schema: {type: boolean, default: false}}
         - {$ref: '#/components/parameters/Page'}
         - {$ref: '#/components/parameters/PageSize'}
       responses:
         '200':
-          description: N1/N2 may see open incidents; N3/ADMIN may also query resolved history
+          description: TECH/MANAGER may see open incidents; CEO/superusers may also query resolved history
           content:
             application/json:
               schema: {$ref: '#/components/schemas/IncidentPage'}
@@ -387,13 +387,13 @@ paths:
   /api/v1/exports/measurements.csv:
     get:
       tags: [Exports]
-      summary: Export filtered measurement history (ADMIN or OPERATOR_3)
+      summary: Export measurement history for the Django superuser or CEO profile; omit dates to export all
       security: [{basicAuth: []}, {sessionCookie: []}]
       parameters:
         - {name: refrigerator, in: query, schema: {type: string, format: uuid}}
         - {name: sensor, in: query, schema: {type: string, format: uuid}}
-        - {name: from, in: query, schema: {type: string, format: date-time}}
-        - {name: to, in: query, schema: {type: string, format: date-time}}
+        - {name: from, in: query, schema: {type: string, format: date-time}, description: Supply together with to; omit both to export all matching rows}
+        - {name: to, in: query, schema: {type: string, format: date-time}, description: Supply together with from; omit both to export all matching rows}
         - {$ref: '#/components/parameters/IncludeTest'}
       responses:
         '200':
@@ -409,14 +409,14 @@ paths:
   /api/v1/exports/incidents.csv:
     get:
       tags: [Exports]
-      summary: Export filtered incident history (ADMIN or OPERATOR_3)
+      summary: Export incident history for the Django superuser or CEO profile; omit dates to export all
       security: [{basicAuth: []}, {sessionCookie: []}]
       parameters:
         - {name: refrigerator, in: query, schema: {type: string, format: uuid}}
         - {name: status, in: query, schema: {type: string, enum: [OPEN, RESOLVED]}}
         - {name: kind, in: query, schema: {type: string, enum: [TEMPERATURE_OUT_OF_RANGE, SENSOR_SILENT]}}
-        - {name: from, in: query, schema: {type: string, format: date-time}}
-        - {name: to, in: query, schema: {type: string, format: date-time}}
+        - {name: from, in: query, schema: {type: string, format: date-time}, description: Supply together with to; omit both to export all matching rows}
+        - {name: to, in: query, schema: {type: string, format: date-time}, description: Supply together with from; omit both to export all matching rows}
         - {$ref: '#/components/parameters/IncludeTest'}
       responses:
         '200':
@@ -520,7 +520,7 @@ components:
         id: {type: integer}
         email: {type: string, format: email}
         full_name: {type: string}
-        role: {type: string, enum: [ADMIN, OPERATOR_1, OPERATOR_2, OPERATOR_3]}
+        role: {type: [string, 'null'], enum: [ADMIN, TECH, MANAGER, CEO, null], description: Null when the account has no separate OperatorProfile}
         is_active: {type: boolean}
     LoginInput:
       type: object
@@ -636,6 +636,8 @@ components:
         trigger_measurement: {type: [object, 'null']}
         resolution_measurement: {type: [object, 'null']}
         threshold_policy: {type: [object, 'null']}
+        minimum_temperature: {type: [string, 'null'], description: Minimum out-of-range temperature observed during a temperature incident}
+        maximum_temperature: {type: [string, 'null'], description: Maximum out-of-range temperature observed during a temperature incident}
     Error:
       type: object
       properties:

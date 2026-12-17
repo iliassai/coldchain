@@ -209,6 +209,8 @@ class Incident(models.Model):
     threshold_policy = models.ForeignKey(
         ThresholdPolicy, null=True, blank=True, on_delete=models.PROTECT, related_name="incidents"
     )
+    minimum_temperature = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    maximum_temperature = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     is_test = models.BooleanField(default=False, db_index=True)
     test_run_id = models.UUIDField(null=True, blank=True, db_index=True)
@@ -261,9 +263,9 @@ class IncidentNotification(models.Model):
         CANCELLED = "CANCELLED", "Cancelled"
 
     class Level(models.IntegerChoices):
-        OPERATOR_1 = 1, "Operator level 1"
-        OPERATOR_2 = 2, "Operator level 2"
-        OPERATOR_3 = 3, "Operator level 3"
+        TECH = 1, "Technicien"
+        MANAGER = 2, "Responsable"
+        CEO = 3, "Direction"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     incident = models.ForeignKey(Incident, on_delete=models.PROTECT, related_name="notifications")
@@ -312,7 +314,7 @@ class IncidentNotification(models.Model):
         ]
 
     def __str__(self):
-        return f"Level {self.escalation_level} notification for {self.incident} to {self.recipient}"
+        return f"{self.recipient} notification for {self.incident}"
 
 
 class IncidentAcknowledgement(models.Model):

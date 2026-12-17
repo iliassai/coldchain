@@ -1,5 +1,7 @@
 # Next backend session — handoff for the coding agent
 
+> **Updated 17 December 2026:** this handoff predates the professor-TP role alignment. Use `User` + one-to-one `OperatorProfile`, unique TECH/MANAGER/CEO roles, superuser-only account management, and chart access for any signed-in human account. See `coherence-report-tp-cdc.md`; do not apply the legacy role/access notes below.
+
 **Purpose:** start the next backend session with the remaining integration and operational work.
 **Branch:** `feat/cold-chain-backend-v1`
 **Audience:** an agent (or developer) writing actual Python/Django code.

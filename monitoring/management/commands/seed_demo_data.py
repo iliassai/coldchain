@@ -6,6 +6,7 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
 
+from accounts.models import OperatorProfile
 from monitoring.models import Measurement, Refrigerator, Sensor, ThresholdPolicy
 from monitoring.services import record_measurement
 
@@ -13,9 +14,9 @@ from monitoring.services import record_measurement
 DEMO_PASSWORD = "ColdChainDemo2026!"
 DEMO_USERS = (
     ("admin@coldchain.test", "Demo Administrator", "ADMIN"),
-    ("n1@coldchain.test", "Demo Operator N1", "OPERATOR_1"),
-    ("n2@coldchain.test", "Demo Operator N2", "OPERATOR_2"),
-    ("n3@coldchain.test", "Demo Operator N3", "OPERATOR_3"),
+    ("n1@coldchain.test", "Demo Technicien", "TECH"),
+    ("n2@coldchain.test", "Demo Responsable", "MANAGER"),
+    ("n3@coldchain.test", "Demo Direction", "CEO"),
 )
 DEMO_REFRIGERATORS = (
     ("Demo Vaccins", "Salle de démonstration 1", "DHT11-Demo-1"),
@@ -40,17 +41,26 @@ class Command(BaseCommand):
         for email, full_name, role in DEMO_USERS:
             user, created = User.objects.get_or_create(
                 email=email,
-                defaults={"full_name": full_name, "role": role},
+                defaults={"full_name": full_name},
             )
             if created:
                 user.set_password(DEMO_PASSWORD)
-                if role == "ADMIN":
-                    user.is_staff = True
-                user.save(update_fields=("password", "is_staff"))
+                user.is_staff = role == "ADMIN"
+                user.is_superuser = role == "ADMIN"
+                user.save(update_fields=("password", "is_staff", "is_superuser"))
                 created_users.append(email)
-            elif user.role != role:
+            if role == "ADMIN":
+                if not user.is_superuser:
+                    raise CommandError(f"{email} exists but is not a Django superuser; refusing to change it.")
+                continue
+            profile, profile_created = OperatorProfile.objects.get_or_create(
+                user=user, defaults={"role": role}
+            )
+            if profile_created and email not in created_users:
+                created_users.append(email)
+            if profile.role != role:
                 raise CommandError(
-                    f"{email} already exists with role {user.role}; refusing to modify an existing account."
+                    f"{email} already exists with role {profile.role}; refusing to modify an existing account."
                 )
 
         threshold, _ = ThresholdPolicy.objects.get_or_create(

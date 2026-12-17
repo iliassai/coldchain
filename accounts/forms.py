@@ -6,7 +6,7 @@ from .models import User
 class ColdChainUserCreationForm(UserCreationForm):
     class Meta:
         model = User
-        fields = ("email", "full_name", "role", "telegram_chat_id")
+        fields = ("email", "full_name")
 
 
 class ColdChainUserChangeForm(UserChangeForm):
@@ -15,8 +15,6 @@ class ColdChainUserChangeForm(UserChangeForm):
         fields = (
             "email",
             "full_name",
-            "role",
-            "telegram_chat_id",
             "is_active",
             "is_staff",
             "is_superuser",

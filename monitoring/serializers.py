@@ -110,6 +110,8 @@ class MeasurementHistorySerializer(serializers.ModelSerializer):
 
 
 class UserSerializer(serializers.ModelSerializer):
+    role = serializers.CharField(read_only=True, allow_null=True)
+
     class Meta:
         model = get_user_model()
         fields = ("id", "email", "full_name", "role", "is_active")
@@ -353,6 +355,8 @@ class IncidentSerializer(serializers.ModelSerializer):
             "trigger_measurement",
             "resolution_measurement",
             "threshold_policy",
+            "minimum_temperature",
+            "maximum_temperature",
         )
 
     def get_refrigerator(self, incident):

@@ -8,5 +8,5 @@ class IsAdministrator(BasePermission):
         return bool(
             request.user
             and request.user.is_authenticated
-            and getattr(request.user, "role", None) == "ADMIN"
+            and request.user.is_superuser
         )

@@ -1,8 +1,8 @@
 # Cahier des charges — Cold Chain Monitoring
 
-**Version :** 1.3
-**Date :** 11 décembre 2026
-**Statut :** Proposition à valider par l'encadrant  
+**Version :** 1.4
+**Date :** 17 décembre 2026
+**Statut :** Proposition mise à jour selon le TP du professeur et les décisions projet
 **Objet :** Supervision de la chaîne du froid, détection d'incidents et gestion des alertes  
 **Équipe projet :** Cold Chain  
 **Document de référence :** `Cahier des charges - Cold Chain Monitoring.pdf`
@@ -117,10 +117,10 @@ Le TP fourni a permis de valider progressivement la logique métier : détection
 
 | Acteur | Rôle | Besoins principaux |
 |---|---|---|
-| **Administrateur** | Exploitation et administration technique | Gérer les comptes, les rôles et les droits ; assister le N3 sur les réfrigérateurs, capteurs et seuils via l'administration Django ; superviser en lecture seule, consulter l'historique, les exports et l'audit. Il n'accuse pas réception et ne commente pas les incidents. |
-| **Opérateur niveau 1 (N1)** | Profil le plus technique, premier notifié | Consulter le dashboard, accuser réception, commenter, suivre les incidents ouverts. |
-| **Opérateur niveau 2 (N2)** | Responsable intermédiaire | Mêmes droits que N1 ; notifié après 1 heure si l'incident n'est pas résolu. |
-| **Opérateur niveau 3 (N3)** | Directeur général | Toutes les permissions métier : droits de N1 et N2, plus l'historique, l'export CSV, la configuration des seuils et la gestion des équipements. Il ne gère pas les comptes ni les rôles. |
+| **Superutilisateur Django** | Exploitation et administration technique | Créer les comptes et profils dans l'administration Django ; superviser en lecture seule, consulter l'historique, les exports et l'audit. Il n'accuse pas réception et ne commente pas les incidents. |
+| **Technicien (`TECH`)** | Profil le plus technique, premier notifié | Consulter le monitoring et les graphiques, accuser réception, commenter, suivre les incidents ouverts. |
+| **Responsable (`MANAGER`)** | Responsable intermédiaire | Mêmes droits que `TECH` ; notifié après 1 heure si l'incident n'est pas résolu. |
+| **Direction (`CEO`)** | Responsable métier | Droits de `TECH` et `MANAGER`, plus l'historique, l'export CSV, la configuration des seuils et la gestion des équipements. Il ne gère pas les comptes ni les rôles. |
 | **Capteur / passerelle IoT** | Envoi des mesures | Publier des mesures de température et d'humidité de manière fiable et idempotente, par MQTT en V1 ; HTTP(S) reste disponible pour le simulateur et la compatibilité. |
 | **Système / ordonnanceur** | Traitement automatique | Créer les incidents, planifier et envoyer les notifications, marquer les acquittements manqués, détecter les capteurs muets. |
 
@@ -128,21 +128,21 @@ Le TP fourni a permis de valider progressivement la logique métier : détection
 
 ### 5.2 Matrice des droits
 
-| Capacité | Admin | N1 | N2 | N3 |
+| Capacité | Superuser | TECH | MANAGER | CEO |
 |---|:---:|:---:|:---:|:---:|
-| Consulter le monitoring et les incidents ouverts | Oui (lecture) | Oui | Oui | Oui |
+| Consulter le monitoring, les graphiques et les incidents ouverts | Oui (lecture) | Oui | Oui | Oui |
 | Accuser réception et commenter une notification | Non | Oui | Oui | Oui |
 | Recevoir les notifications d'escalade | Non | Dès t = 0 | Dès t = 1 h | Dès t = 2 h |
-| Consulter l'historique des incidents et des mesures | Oui (lecture) | Non | Non | Oui |
+| Consulter l'historique des incidents | Oui (lecture) | Non | Non | Oui |
 | Exporter les mesures et incidents en CSV | Oui (lecture) | Non | Non | Oui |
 | Configurer l'intervalle de température | Oui | Non | Non | Oui |
 | Gérer les réfrigérateurs et les capteurs | Oui | Non | Non | Oui |
-| Gérer les comptes et les rôles | Oui | Non | Non | Non |
+| Gérer les comptes et les profils | Oui | Non | Non | Non |
 | Consulter le journal d'audit | Oui (lecture) | Non | Non | Non |
 
 Les accès de l'administrateur au monitoring, à l'historique, aux exports et à l'audit sont en **lecture seule** : il ne peut ni acquitter, ni commenter, ni clôturer un incident.
 
-Le niveau 3 dispose par défaut de deux capacités de gestion : l'édition des seuils et la gestion des équipements. L'administrateur les conserve pour l'exploitation et l'assistance. Aucune de ces capacités ne confère la gestion des comptes, le rôle administrateur ou les droits de superutilisateur Django.
+Un compte Django authentifié sans profil opérateur peut consulter les réfrigérateurs et les graphiques, mais ne peut pas consulter les incidents. Le profil opérateur est une relation un-à-un au compte `User`, séparée de son identité et de son mot de passe. Seul le superutilisateur gère les comptes et profils.
 
 ---
 
@@ -153,7 +153,7 @@ Le niveau 3 dispose par défaut de deux capacités de gestion : l'édition des s
 | **F1** | Acquisition des mesures | Must | Relever et enregistrer la température et l'humidité de chaque réfrigérateur toutes les 20 minutes. |
 | **F2** | Définition de l'intervalle | Must | Définir un intervalle de température autorisé global ou spécifique à un réfrigérateur. |
 | **F3** | Détection d'incident | Must | Créer automatiquement un incident lorsqu'une mesure sort de l'intervalle. |
-| **F4** | Notification avec escalade | Must | Notifier N1, N2 et N3 selon le calendrier d'escalade, puis rappeler toutes les 20 minutes. |
+| **F4** | Notification avec escalade | Must | Notifier TECH, MANAGER et CEO selon le calendrier d'escalade, puis rappeler toutes les 20 minutes. |
 | **F5** | Accusé de réception | Must | Accuser réception d'une notification et ajouter un commentaire, sans arrêter les notifications ni l'escalade. |
 | **F6** | Journal des incidents | Must | Conserver et consulter l'historique complet des incidents, notifications, accusés et commentaires. |
 | **F7** | Dashboard de monitoring | Must | Afficher les dernières mesures et l'évolution de la température sur une plage de dates. |
@@ -178,7 +178,7 @@ Le niveau 3 dispose par défaut de deux capacités de gestion : l'édition des s
 
 ### 6.2 F2 — Définition de l'intervalle de température
 
-- L'administrateur ou un opérateur N3 définit un intervalle `[min, max]`.
+- Le superutilisateur ou le profil `CEO` définit un intervalle `[min, max]`.
 - L'intervalle peut être global (valeur par défaut pour tous les réfrigérateurs) ou spécifique à un réfrigérateur.
 - En cas de conflit, l'intervalle spécifique au réfrigérateur prévaut sur l'intervalle global.
 - Les intervalles sont datés et versionnés : une modification ne réécrit pas les incidents passés.
@@ -191,6 +191,7 @@ Le niveau 3 dispose par défaut de deux capacités de gestion : l'édition des s
 
 - L'évaluation est faite à chaque nouvelle mesure acceptée et chronologiquement plus récente.
 - Une température strictement inférieure au minimum ou strictement supérieure au maximum ouvre un incident.
+- Pour un incident de température, le système conserve et affiche la température minimale et maximale observées parmi les mesures hors plage de l'incident. L'incident de silence n'a pas de températures extrêmes.
 - Les bornes sont incluses : une température égale au minimum ou au maximum est considérée dans la plage.
 - Un seul incident de température ouvert à la fois est autorisé par réfrigérateur et par type d'incident.
 - L'incident conserve la mesure déclenchante et une copie de l'intervalle appliqué.
@@ -203,9 +204,9 @@ Le niveau 3 dispose par défaut de deux capacités de gestion : l'édition des s
 
 ### 6.4 F4 — Notification avec escalade
 
-- N1 est notifié dès l'ouverture de l'incident (`t = 0`).
-- N2 est notifié à partir de `t = 1 heure`.
-- N3 est notifié à partir de `t = 2 heures`.
+- Le profil TECH est notifié dès l'ouverture de l'incident (`t = 0`).
+- Le profil MANAGER est notifié à partir de `t = 1 heure`.
+- Le profil CEO est notifié à partir de `t = 2 heures`.
 - Chaque niveau atteint est rappelé toutes les 20 minutes tant que l'incident reste ouvert.
 - L'accusé de réception n'arrête ni les rappels ni l'escalade.
 - Chaque notification est enregistrée individuellement : destinataire, niveau, canal, destination, date planifiée, échéance d'acquittement, statut d'envoi, tentatives et erreur éventuelle.
@@ -239,9 +240,9 @@ Le niveau 3 dispose par défaut de deux capacités de gestion : l'édition des s
 
 - Le système conserve tous les incidents, ouverts et résolus.
 - La liste des incidents est filtrable par statut, type, réfrigérateur et plage de dates.
-- Le détail d'un incident contient : réfrigérateur, capteur, type, statut, date de début, date de fin, mesure déclenchante, mesure de résolution et intervalle appliqué.
+- Le détail d'un incident contient : réfrigérateur, capteur, type, statut, date de début, date de fin, mesure déclenchante, mesure de résolution et intervalle appliqué. Pour les incidents de température, il affiche aussi les températures minimale et maximale observées hors plage.
 - La chronologie contient : ouverture, notifications planifiées/envoyées/manquées, accusés de réception, commentaires et résolution.
-- Les niveaux N1 et N2 ne voient que les incidents ouverts. Le niveau N3 et l'administrateur peuvent consulter l'historique résolu.
+- Les profils TECH et MANAGER ne voient que les incidents ouverts. Le profil CEO et le superutilisateur peuvent consulter l'historique résolu.
 - Les incidents de test sont masqués par défaut et accessibles explicitement pour les tests de démonstration.
 
 ### 6.7 F7 — Dashboard de monitoring
@@ -251,6 +252,7 @@ Le niveau 3 dispose par défaut de deux capacités de gestion : l'édition des s
 - Affichage d'un statut clair : `OK` ou `ALERTE`.
 - Affichage des incidents ouverts et de leur niveau d'escalade.
 - Courbe d'évolution de la température en fonction de la date, avec choix de la plage de dates.
+- Tous les comptes authentifiés peuvent afficher les graphiques séparés de température et d'humidité, y compris TECH et les comptes sans profil opérateur.
 - Filtres par réfrigérateur et par période.
 - Interface en français, lisible sur ordinateur et sur mobile.
 - Rafraîchissement périodique raisonnable ou actualisation manuelle ; l'API reste la source de vérité.
@@ -261,18 +263,21 @@ Le niveau 3 dispose par défaut de deux capacités de gestion : l'édition des s
 - Export des mesures filtrées par réfrigérateur, capteur et plage de dates.
 - Export des incidents filtrés par statut, type, réfrigérateur et plage de dates.
 - Le fichier contient les mêmes données que celles affichées selon les filtres.
-- Les exports sont réservés au niveau 3 et à l'administrateur.
+- Les exports sont réservés à la Direction (`CEO`) et au superutilisateur Django. Chaque export accepte une date de début et une date de fin ; sans dates, l'export contient tout l'historique autorisé.
 - Le fichier est compatible avec un tableur courant (séparateur et encodage documentés).
 - L'export est produit de manière sûre, sans exposer de secrets ni de données d'autres organisations.
 
 ### 6.9 F9 — Gestion des comptes
 
-- L'administrateur crée, modifie et désactive les comptes.
-- L'administrateur attribue le rôle : `ADMIN`, `OPERATOR_1`, `OPERATOR_2` ou `OPERATOR_3`.
+- Le superutilisateur Django crée et désactive les comptes `User`.
+- Un profil opérateur séparé (`OperatorProfile`) est lié à un compte par une relation un-à-un. Il contient le rôle `TECH`, `MANAGER` ou `CEO` et les coordonnées de notification.
+- Chaque rôle opérateur est unique : un seul profil TECH, un seul MANAGER et un seul CEO.
+- Un compte sans profil opérateur peut consulter le tableau de bord et les graphiques, mais ne peut ni consulter les incidents ni acquitter/commenter.
+- Le superutilisateur crée d'abord le compte, puis son profil opérateur dans l'administration Django. Un superutilisateur n'est pas lui-même un opérateur.
 - La désactivation est préférée à la suppression afin de conserver l'historique.
 - Les actions de création, modification, désactivation et changement de rôle sont tracées.
-- En V1, la gestion s'effectue via l'interface d'administration Django. Une interface dédiée pourra être ajoutée ultérieurement.
-- Un opérateur N1, N2 ou N3 ne peut pas gérer les comptes ni les rôles.
+- En V1, la gestion des comptes et profils s'effectue dans l'interface d'administration Django, accessible depuis l'application au superutilisateur.
+- Les profils `TECH`, `MANAGER` et `CEO` ne peuvent pas gérer les comptes ni les rôles.
 - Les parcours d'invitation et de réinitialisation de mot de passe sont définis avant la mise en production.
 
 ### 6.10 F10 — Traçabilité
@@ -498,13 +503,13 @@ Le topic porte l'identité (`coldchain/v1/sensors/{sensor_uuid}/measurements`), 
 | Méthode | Endpoint | Usage | Accès |
 |---|---|---|---|
 | GET | `/api/v1/refrigerators/` | Liste des réfrigérateurs | Opérateurs et admin |
-| POST | `/api/v1/refrigerators/` | Création | Admin ou N3 |
+| POST | `/api/v1/refrigerators/` | Création | Superutilisateur ou CEO |
 | GET | `/api/v1/refrigerators/{id}/` | Détail, seuil effectif, dernière mesure | Opérateurs et admin |
-| PATCH | `/api/v1/refrigerators/{id}/` | Modification | Admin ou N3 |
-| GET/POST | `/api/v1/refrigerators/{id}/sensors/` | Liste / création de capteurs | Admin ou N3 |
+| PATCH | `/api/v1/refrigerators/{id}/` | Modification | Superutilisateur ou CEO |
+| GET/POST | `/api/v1/refrigerators/{id}/sensors/` | Liste / création de capteurs | Superutilisateur ou CEO |
 | POST | `/api/v1/sensors/{id}/credentials/rotate/` | Rotation du credential | Admin |
 | GET | `/api/v1/thresholds/` | Liste des intervalles | Opérateurs et admin |
-| POST | `/api/v1/thresholds/` | Création d'un intervalle | Admin ou N3 |
+| POST | `/api/v1/thresholds/` | Création d'un intervalle | Superutilisateur ou CEO |
 
 ### 10.3 Ingestion capteur
 
@@ -543,8 +548,8 @@ L'ingestion HTTP exige un credential capteur et une clé d'idempotence. Le capte
 
 | Méthode | Endpoint | Usage | Accès |
 |---|---|---|---|
-| GET | `/api/v1/exports/measurements.csv` | Export des mesures | N3 et admin |
-| GET | `/api/v1/exports/incidents.csv` | Export des incidents | N3 et admin |
+| GET | `/api/v1/exports/measurements.csv` | Export des mesures, dates from/to optionnelles | CEO et superutilisateur |
+| GET | `/api/v1/exports/incidents.csv` | Export des incidents, dates from/to optionnelles ou tout | CEO et superutilisateur |
 | GET | `/api/v1/audit-events/` | Journal d'audit | Admin |
 | GET | `/api/v1/health/live/` | Vivacité du processus | Infrastructure |
 | GET | `/api/v1/health/ready/` | Disponibilité de la base et des dépendances | Infrastructure |
@@ -601,12 +606,12 @@ L'ingestion HTTP exige un credential capteur et une clé d'idempotence. Le capte
 | **F1** | Envoyer une mesure HTTP sans credential ou avec un credential révoqué | La requête est rejetée (401/403) ; ce chemin reste réservé au simulateur et à la compatibilité. |
 | **F1** | Tenter de joindre le broker en anonyme sur un réseau exposé | La configuration est refusée ; le mode anonyme reste limité au développement local sur loopback. |
 | **F2** | Modifier l'intervalle global ou d'un réfrigérateur | La prochaine mesure utilise le nouvel intervalle ; les incidents passés ne sont pas réécrits. |
-| **F2** | Connecté en N3, créer un intervalle ou modifier un réfrigérateur/capteur | L'opération est autorisée et tracée dans l'audit. |
+| **F2** | Connecté comme CEO, créer un intervalle ou modifier un réfrigérateur/capteur | L'opération est autorisée et tracée dans l'audit. |
 | **F3** | Envoyer une mesure hors intervalle | Un incident est créé automatiquement et apparaît dans le journal. |
 | **F3** | Envoyer une mesure dans l'intervalle après un incident | L'incident est résolu avec date de fin et mesure de résolution. |
 | **F3** | Envoyer une mesure obsolète ou rejouée | L'état de l'incident n'est pas modifié. |
-| **F4** | Laisser un incident ouvert jusqu'à t = 1 h 20 | N1 a reçu 5 notifications, N2 en a reçu 2, N3 aucune. |
-| **F4** | Laisser un incident ouvert jusqu'à t = 2 h | N3 reçoit sa première notification à t = 2 h. |
+| **F4** | Laisser un incident ouvert jusqu'à t = 1 h 20 | TECH a reçu 5 notifications, MANAGER en a reçu 2, CEO aucune. |
+| **F4** | Laisser un incident ouvert jusqu'à t = 2 h | CEO reçoit sa première notification à t = 2 h. |
 | **F4** | Accuser réception d'un incident encore ouvert | L'opérateur reste notifié toutes les 20 minutes ; l'escalade a lieu à 1 h et 2 h. |
 | **F5** | Accuser réception avec un commentaire | L'accusé, le commentaire, l'auteur et l'heure sont enregistrés dans le journal. |
 | **F5** | Tenter de commenter sans accusé | La requête est refusée. |
@@ -615,11 +620,11 @@ L'ingestion HTTP exige un credential capteur et une clé d'idempotence. Le capte
 | **F7** | Choisir une plage de dates sur le dashboard | La courbe affiche uniquement les mesures de la plage. |
 | **F8** | Exporter les données en CSV | Le fichier contient les mêmes données que celles affichées. |
 | **F9** | Se connecter avec un compte sans droit d'administration | La gestion des comptes et des rôles reste inaccessible. |
-| **F9** | Connecté en N3, tenter de gérer les comptes | La requête est refusée (403). |
-| **F9** | Tenter d'accéder à l'historique ou à l'export avec N1/N2 | L'accès est refusé (403). |
+| **F9** | Connecté comme CEO, tenter de gérer les comptes | La requête est refusée (403). |
+| **F9** | Utiliser les exports CSV avec TECH/MANAGER | L'accès est refusé (403). Les graphiques restent autorisés. |
 | **F10** | Modifier un seuil ou un compte | Un événement d'audit horodaté et attribué est créé. |
 | **F10** | Tenter de modifier ou supprimer un événement d'audit | L'opération est refusée. |
-| **F10** | Connecté en N1, N2 ou N3, ouvrir le journal d'audit | L'accès est refusé ; seul l'administrateur consulte l'audit. |
+| **F10** | Connecté comme TECH, MANAGER ou CEO, ouvrir le journal d'audit | L'accès est refusé ; seul le superutilisateur consulte l'audit. |
 | **F11** | Interrompre un capteur, alors qu'un autre capteur du même réfrigérateur continue d'envoyer des mesures dans la plage | Aucun incident de silence n'est créé. |
 | **F11** | Interrompre tous les capteurs actifs d'un réfrigérateur pendant 40 minutes | Un seul incident de silence est créé pour le réfrigérateur et suit l'escalade standard. |
 | **F11** | Reprendre l'envoi depuis n'importe quel capteur après un incident de silence | L'incident de silence est résolu ; une mesure hors plage ouvre un incident de température distinct, sans chevauchement. |
@@ -679,7 +684,7 @@ Cette section est indicative : elle permet de situer le prototype actuel par rap
 
 | Domaine | État | Commentaire |
 |---|---|---|
-| Modèle utilisateur et rôles | Implémenté | Utilisateur email, rôles `ADMIN`, `OPERATOR_1`, `OPERATOR_2`, `OPERATOR_3`. |
+| Modèle utilisateur et profils | Implémenté | User email distinct du profil opérateur un-à-un ; rôles TECH, MANAGER, CEO ; administration par Django superuser. |
 | Réfrigérateurs, capteurs et credentials | Implémenté | Modèles, credential haché et révocable, provisioning. |
 | Seuils globaux et par réfrigérateur | Implémenté | Politiques datées, immuables, sans chevauchement. |
 | Ingestion authentifiée et idempotente | Implémenté | `/api/v1/ingest/measurements/` et adaptateur `/api/post`. |

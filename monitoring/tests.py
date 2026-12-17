@@ -282,7 +282,10 @@ class IncidentLifecycleTests(MonitoringFactoryMixin, TestCase):
         self.send("hot-1", 9, self.base_time)
         self.send("hot-2", 10, self.base_time + timedelta(minutes=1))
         self.assertEqual(Incident.objects.count(), 1)
-        self.assertEqual(Incident.objects.get().trigger_measurement.external_id, "hot-1")
+        incident = Incident.objects.get()
+        self.assertEqual(incident.trigger_measurement.external_id, "hot-1")
+        self.assertEqual(incident.minimum_temperature, Decimal("9.00"))
+        self.assertEqual(incident.maximum_temperature, Decimal("10.00"))
 
     def test_stale_normal_sample_is_stored_but_does_not_resolve_incident(self):
         self.send("hot", 9, self.base_time + timedelta(minutes=1))
@@ -476,7 +479,7 @@ class AdminIncidentSimulationTests(MonitoringFactoryMixin, TestCase):
                             for call in sender.call_args_list))
         self.assertFalse(IncidentNotification.objects.filter(incident__is_test=False).exists())
 
-        operator = get_user_model().objects.get(role="OPERATOR_1")
+        operator = get_user_model().objects.get(operator_profile__role="TECH")
         api_client = APIClient()
         api_client.force_authenticate(user=operator)
         self.assertEqual(api_client.get("/api/v1/incidents/").data["count"], 0)
@@ -548,9 +551,14 @@ class IncidentOperatorAPITests(MonitoringFactoryMixin, TestCase):
         )
 
     def authenticate_as(self, role):
-        user = get_user_model().objects.create_user(
-            f"{role.lower()}@example.com", "test-password", role=role
-        )
+        if role == "OPERATOR_1":
+            user = self.level1
+        elif role == "ADMIN":
+            user = get_user_model().objects.create_superuser("admin@example.com", "test-password")
+        else:
+            user = get_user_model().objects.create_user(
+                f"{role.lower()}@example.com", "test-password", role=role
+            )
         self.client.force_authenticate(user=user)
         return user
 
@@ -562,7 +570,7 @@ class IncidentOperatorAPITests(MonitoringFactoryMixin, TestCase):
         return IncidentNotification.objects.create(
             incident=incident,
             recipient=recipient,
-            escalation_level=int(recipient.role[-1]),
+            escalation_level={"TECH": 1, "MANAGER": 2, "CEO": 3}[recipient.role],
             scheduled_for=scheduled_for,
             acknowledgement_deadline=scheduled_for + timedelta(minutes=20),
             delivery_status=(
@@ -575,7 +583,7 @@ class IncidentOperatorAPITests(MonitoringFactoryMixin, TestCase):
             sent_at=scheduled_for if sent else None,
         )
 
-    def test_roles_can_only_view_history_at_level_three_or_admin(self):
+    def test_technician_and_manager_see_open_only_while_ceo_and_admin_see_history(self):
         for role in ("OPERATOR_1", "OPERATOR_2"):
             with self.subTest(role=role):
                 self.authenticate_as(role)
@@ -679,7 +687,7 @@ class IncidentOperatorAPITests(MonitoringFactoryMixin, TestCase):
         self.assertEqual(expired.acknowledgement_status, IncidentNotification.AcknowledgementStatus.MISSED)
 
     def test_only_notification_recipient_can_ack_or_comment(self):
-        other_operator = self.make_user("other@example.com", "OPERATOR_1")
+        other_operator = self.make_user("other@example.com", "OPERATOR_2")
         self.client.force_authenticate(user=other_operator)
         ack = self.client.post(
             f"/api/v1/notifications/{self.first_notification.pk}/acknowledgements/", {}, format="json"
@@ -731,12 +739,6 @@ class IncidentNotificationScheduleTests(MonitoringFactoryMixin, TestCase):
             )
             for role in ("OPERATOR_1", "OPERATOR_2", "OPERATOR_3")
         }
-        self.second_level1 = get_user_model().objects.create_user(
-            "second-level1@example.com",
-            "test-password",
-            role="OPERATOR_1",
-            telegram_chat_id="chat-level1-second",
-        )
         self.sender = Mock()
 
     def dispatch_at(self, minutes):
@@ -786,12 +788,12 @@ class IncidentNotificationScheduleTests(MonitoringFactoryMixin, TestCase):
             IncidentNotification.objects.create(
                 incident=self.incident,
                 recipient=recipient,
-                escalation_level=IncidentNotification.Level.OPERATOR_1,
+                escalation_level=IncidentNotification.Level.TECH,
                 scheduled_for=reminder_time,
                 acknowledgement_deadline=reminder_time + timedelta(minutes=20),
                 destination=recipient.telegram_chat_id,
             )
-            for recipient in (self.level_users["OPERATOR_1"], self.second_level1)
+            for recipient in (self.level_users["OPERATOR_1"],)
         ]
         reading, _ = record_measurement(
             sensor_id=self.sensor.pk,
@@ -803,7 +805,7 @@ class IncidentNotificationScheduleTests(MonitoringFactoryMixin, TestCase):
         results = dispatch_incident_notifications(now=timezone.now(), sender=self.sender)
 
         reading_notifications = IncidentNotification.objects.filter(measurement=reading)
-        self.assertEqual(reading_notifications.count(), 2)
+        self.assertEqual(reading_notifications.count(), 1)
         for reminder in scheduled_reminders:
             reminder.refresh_from_db()
             self.assertEqual(reminder.delivery_status, IncidentNotification.DeliveryStatus.CANCELLED)
@@ -814,7 +816,7 @@ class IncidentNotificationScheduleTests(MonitoringFactoryMixin, TestCase):
                 delivery_status=IncidentNotification.DeliveryStatus.SCHEDULED,
             ).exists()
         )
-        self.assertEqual(results["sent"], 2)
+        self.assertEqual(results["sent"], 1)
         self.assertEqual(self.sender.call_count, 2)
 
     def test_acknowledging_one_notification_does_not_suppress_the_next_reminder(self):
@@ -949,9 +951,8 @@ class RefrigeratorReadAPITests(MonitoringFactoryMixin, TestCase):
         self.client = APIClient()
 
     def authenticate(self, role, *, email=None):
-        user = get_user_model().objects.create_user(
-            email or f"{role.lower()}-read@example.com", "test-password", role=role
-        )
+        create = get_user_model().objects.create_superuser if role == "ADMIN" else get_user_model().objects.create_user
+        user = create(email or f"{role.lower()}-read@example.com", "test-password", **({} if role == "ADMIN" else {"role": role}))
         self.client.force_authenticate(user=user)
         return user
 
@@ -1139,7 +1140,7 @@ class RefrigeratorReadAPITests(MonitoringFactoryMixin, TestCase):
         self.assertEqual(coarse.data["bucket_seconds"], 3 * 60 * 60)
         self.assertEqual(coarse.data["count"], 3)
 
-    def test_level_one_and_two_can_read_latest_but_not_history(self):
+    def test_level_one_and_two_can_read_latest_and_measurement_history(self):
         for role in ("OPERATOR_1", "OPERATOR_2"):
             with self.subTest(role=role):
                 self.authenticate(role)
@@ -1149,12 +1150,23 @@ class RefrigeratorReadAPITests(MonitoringFactoryMixin, TestCase):
                 )
                 self.assertEqual(
                     self.client.get(f"/api/v1/refrigerators/{self.fridge.pk}/measurements/").status_code,
-                    403,
+                    200,
                 )
-                self.assertEqual(
-                    self.client.get(f"/api/v1/refrigerators/{self.fridge.pk}/measurements/summary/").status_code,
-                    403,
+                summary = self.client.get(
+                    f"/api/v1/refrigerators/{self.fridge.pk}/measurements/summary/",
+                    {"from": (timezone.now() - timedelta(days=1)).isoformat(), "to": timezone.now().isoformat()},
                 )
+                self.assertEqual(summary.status_code, 200)
+
+    def test_authenticated_account_without_operator_profile_can_view_charts_only(self):
+        user = get_user_model().objects.create_user("viewer@example.com", "test-password")
+        self.client.force_authenticate(user=user)
+        summary = self.client.get(
+            f"/api/v1/refrigerators/{self.fridge.pk}/measurements/summary/",
+            {"from": (timezone.now() - timedelta(days=1)).isoformat(), "to": timezone.now().isoformat()},
+        )
+        self.assertEqual(summary.status_code, 200)
+        self.assertEqual(self.client.get("/api/v1/incidents/").status_code, 403)
 
     def test_empty_refrigerator_history_is_an_empty_page(self):
         empty = Refrigerator.objects.create(name="Empty room")
@@ -1365,9 +1377,8 @@ class CsvExportTests(MonitoringFactoryMixin, TestCase):
         self.base = (timezone.now() - timedelta(hours=3)).replace(microsecond=0)
 
     def authenticate(self, role, *, email=None):
-        user = get_user_model().objects.create_user(
-            email or f"{role.lower()}-export@example.com", "test-password", role=role
-        )
+        create = get_user_model().objects.create_superuser if role == "ADMIN" else get_user_model().objects.create_user
+        user = create(email or f"{role.lower()}-export@example.com", "test-password", **({} if role == "ADMIN" else {"role": role}))
         self.client.force_authenticate(user=user)
         return user
 
@@ -1519,6 +1530,11 @@ class CsvExportTests(MonitoringFactoryMixin, TestCase):
 
     def test_export_rejects_invalid_filters(self):
         self.authenticate("ADMIN")
+
+        self.assertEqual(
+            self.client.get("/api/v1/exports/incidents.csv", {"from": self.base.isoformat()}).status_code,
+            400,
+        )
 
         self.assertEqual(
             self.client.get("/api/v1/exports/measurements.csv", {"refrigerator": "nope"}).status_code,
@@ -1750,9 +1766,7 @@ class SilentSensorTests(MonitoringFactoryMixin, TestCase):
 
     def test_silence_incident_is_serialized_and_exported_without_trigger_reading(self):
         incident = self.open_silence_incident()
-        admin = get_user_model().objects.create_user(
-            "silence-admin@example.com", "test-password", role="ADMIN"
-        )
+        admin = get_user_model().objects.create_superuser("silence-admin@example.com", "test-password")
         client = APIClient()
         client.force_authenticate(user=admin)
 
@@ -1808,11 +1822,11 @@ class BusinessManagementAPITests(MonitoringFactoryMixin, TestCase):
 
     def authenticate(self, role):
         self.user_counter += 1
-        user = get_user_model().objects.create_user(
-            f"{role.lower()}-business-{self.user_counter}@example.com",
-            "test-password",
-            role=role,
-        )
+        email = f"{role.lower()}-business-{self.user_counter}@example.com"
+        if role == "ADMIN":
+            user = get_user_model().objects.create_superuser(email, "test-password")
+        else:
+            user = get_user_model().objects.create_user(email, "test-password", role=role)
         self.client.force_authenticate(user=user)
         return user
 

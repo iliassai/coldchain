@@ -12,9 +12,9 @@ from .models import Incident, IncidentNotification, Measurement
 
 REMINDER_INTERVAL = timedelta(minutes=20)
 LEVEL_STARTS = {
-    IncidentNotification.Level.OPERATOR_1: ("OPERATOR_1", timedelta(0)),
-    IncidentNotification.Level.OPERATOR_2: ("OPERATOR_2", timedelta(hours=1)),
-    IncidentNotification.Level.OPERATOR_3: ("OPERATOR_3", timedelta(hours=2)),
+    IncidentNotification.Level.TECH: ("TECH", timedelta(0)),
+    IncidentNotification.Level.MANAGER: ("MANAGER", timedelta(hours=1)),
+    IncidentNotification.Level.CEO: ("CEO", timedelta(hours=2)),
 }
 RETRY_DELAYS = (timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=15))
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
@@ -42,7 +42,7 @@ def schedule_due_notifications(*, now=None, test_only=False):
                 continue
             elapsed = now - first_due
             scheduled_for = first_due + (elapsed // REMINDER_INTERVAL) * REMINDER_INTERVAL
-            recipients = user_model.objects.filter(role=role, is_active=True).order_by("pk")
+            recipients = user_model.objects.filter(operator_profile__role=role, is_active=True).order_by("pk")
             for recipient in recipients.iterator():
                 # A reading update at the reminder boundary already tells this
                 # recipient the incident is still active; avoid sending both.
@@ -110,7 +110,7 @@ def create_measurement_notifications(
     for level, (role, offset) in LEVEL_STARTS.items():
         if elapsed < offset or (strict_thresholds and offset and elapsed <= offset):
             continue
-        recipients = user_model.objects.filter(role=role, is_active=True).order_by("pk")
+        recipients = user_model.objects.filter(operator_profile__role=role, is_active=True).order_by("pk")
         if recipient_ids is not None:
             recipients = recipients.filter(pk__in=recipient_ids)
         for recipient in recipients.iterator():
@@ -148,6 +148,7 @@ def create_measurement_notifications(
 def _notification_text(notification):
     incident = notification.incident
     prefix = "[TEST] " if incident.is_test else ""
+    operator_role = notification.recipient.operator_profile.get_role_display()
     if incident.kind == Incident.Kind.SENSOR_SILENT:
         if notification.trigger_type == IncidentNotification.TriggerType.MEASUREMENT:
             measurement = notification.measurement
@@ -155,14 +156,14 @@ def _notification_text(notification):
                 f"{prefix}Cold Chain monitoring resumed at {incident.refrigerator.name}\n"
                 f"Reporting sensor: {measurement.sensor.name}\n"
                 f"Reading: {measurement.temperature} °C at {measurement.measured_at.isoformat()}\n"
-                f"No-reading incident is resolved. Operator level: {notification.escalation_level}\n"
+                f"No-reading incident is resolved. Notified role: {operator_role}\n"
                 "Open the Cold Chain app to acknowledge this notification and add a comment."
             )
         last_seen = incident.sensor.last_seen_at or incident.sensor.created_at
         return (
             f"{prefix}Cold Chain has received no readings at {incident.refrigerator.name}\n"
             f"No active sensor has reported since {last_seen.isoformat() if last_seen else 'unknown'}.\n"
-            f"Operator level: {notification.escalation_level}\n"
+            f"Notified role: {operator_role}\n"
             "Open the Cold Chain app to acknowledge this notification and add a comment."
         )
     if notification.trigger_type == IncidentNotification.TriggerType.MEASUREMENT:
@@ -173,7 +174,7 @@ def _notification_text(notification):
             f"{prefix}Cold Chain incident update at {incident.refrigerator.name}\n"
             f"Reading: {measurement.temperature} °C at {measurement.measured_at.isoformat()} "
             f"(allowed {policy.min_temperature}–{policy.max_temperature} °C)\n"
-            f"Incident is {state}. Operator level: {notification.escalation_level}\n"
+            f"Incident is {state}. Notified role: {operator_role}\n"
             "Open the Cold Chain app to acknowledge this notification and add a comment."
         )
 
@@ -187,7 +188,7 @@ def _notification_text(notification):
         f"{prefix}Cold Chain scheduled reminder at {incident.refrigerator.name}\n"
         f"Latest reading: {measurement.temperature} °C at {measurement.measured_at.isoformat()} "
         f"(allowed {policy.min_temperature}–{policy.max_temperature} °C)\n"
-        f"Operator level: {notification.escalation_level}\n"
+        f"Notified role: {operator_role}\n"
         "Open the Cold Chain app to acknowledge this notification and add a comment."
     )
 
@@ -216,6 +217,7 @@ def deliver_due_notifications(*, now=None, sender=None, test_only=False):
     for notification_id in due_ids.iterator():
         with transaction.atomic():
             notification = IncidentNotification.objects.select_for_update(of=("self",)).select_related(
+                "recipient__operator_profile",
                 "incident__refrigerator", "incident__sensor", "incident__trigger_measurement",
                 "incident__threshold_policy", "measurement__threshold_policy",
             ).get(pk=notification_id)

@@ -23,10 +23,12 @@ These rules live in the backend. The frontend only reflects them; it must not in
 
 | Role | Can do |
 |---|---|
-| **N1** (`OPERATOR_1`) | View monitoring and open incidents, acknowledge, comment, see own notifications |
-| **N2** (`OPERATOR_2`) | Same as N1; notified after 1 hour |
-| **N3** (`OPERATOR_3`) | All business permissions: history, CSV exports, refrigerator/sensor management, threshold editing. **No account management** |
-| **Admin** (`ADMIN`) | Accounts/roles and technical support via Django admin; **read-only on incidents**; no acknowledgement/comment |
+| **Technicien** (`TECH`) | View monitoring and charts plus open incidents; acknowledge and comment when notified |
+| **Responsable** (`MANAGER`) | Same incident permissions; notified after 1 hour |
+| **Direction** (`CEO`) | History, CSV exports, refrigerator/sensor management, threshold editing; no account management |
+| **Django superuser** (`ADMIN`) | Create Django users and their separate operator profiles in Django admin; read-only on incidents; no acknowledgement/comment |
+
+Every signed-in account can view temperature and humidity charts. An account without an `OperatorProfile` cannot open incidents. Operator roles are unique, and the profile is one-to-one with its Django user.
 
 ### Thresholds
 
@@ -48,11 +50,11 @@ stale/older measurement   →  does NOT resolve
 
 | Level | First due | Then |
 |---|---|---|
-| N1 | t = 0 | every 20 min |
-| N2 | t = 1 h | every 20 min |
-| N3 | t = 2 h | every 20 min |
+| Technicien (`TECH`) | t = 0 | every 20 min |
+| Responsable (`MANAGER`) | t = 1 h | every 20 min |
+| Direction (`CEO`) | t = 2 h | every 20 min |
 
-- Each active user at a level receives their own notification.
+- The single user assigned to each unique role receives that role's notification.
 - A sent-but-unacknowledged notification is marked **missed** at its 20-minute deadline.
 - Resolving the incident cancels future sends.
 
@@ -66,7 +68,7 @@ stale/older measurement   →  does NOT resolve
 
 - Never decide whether an incident is open, or when escalation happens.
 - Never hide an open incident because a user acknowledged it.
-- Never show N1/N2 resolved history or exports as if they own them.
+- Never show resolved history or exports as available to TECH/MANAGER.
 - Never put role authorization logic in components as the only guard; backend is authoritative.
 
 ---
@@ -96,8 +98,8 @@ The backend read APIs are implemented. The checked-in contract is the remaining 
 {
   "id": 12,
   "email": "n3@coldchain.test",
-  "full_name": "Nadia Berrada",
-  "role": "OPERATOR_3",
+  "full_name": "Demo Direction",
+  "role": "CEO",
   "is_active": true
 }
 ```
@@ -201,9 +203,9 @@ src/
 
 ```ts
 export const users = {
-  n1: { id: 1, email: "n1@coldchain.test", full_name: "Karim Ouali", role: "OPERATOR_1", is_active: true },
-  n2: { id: 2, email: "n2@coldchain.test", full_name: "Sofia Bennani", role: "OPERATOR_2", is_active: true },
-  n3: { id: 3, email: "n3@coldchain.test", full_name: "Nadia Berrada", role: "OPERATOR_3", is_active: true },
+  tech: { id: 2, email: "n1@coldchain.test", full_name: "Demo Technicien", role: "TECH", is_active: true },
+  manager: { id: 3, email: "n2@coldchain.test", full_name: "Demo Responsable", role: "MANAGER", is_active: true },
+  ceo: { id: 4, email: "n3@coldchain.test", full_name: "Demo Direction", role: "CEO", is_active: true },
   admin: { id: 4, email: "admin@coldchain.test", full_name: "Yassine Haddad", role: "ADMIN", is_active: true },
 } as const;
 ```

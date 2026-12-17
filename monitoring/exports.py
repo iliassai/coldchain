@@ -30,6 +30,8 @@ INCIDENT_HEADER = (
     "resolution_temperature_c",
     "threshold_min_c",
     "threshold_max_c",
+    "minimum_observed_temperature_c",
+    "maximum_observed_temperature_c",
     "is_test",
 )
 
@@ -73,8 +75,10 @@ def incident_rows(queryset):
             incident.resolved_at.isoformat() if incident.resolved_at else "",
             incident.trigger_measurement.temperature if incident.trigger_measurement else "",
             incident.resolution_measurement.temperature if incident.resolution_measurement else "",
-            incident.threshold_policy.min_temperature,
-            incident.threshold_policy.max_temperature,
+            incident.threshold_policy.min_temperature if incident.threshold_policy else "",
+            incident.threshold_policy.max_temperature if incident.threshold_policy else "",
+            _optional(incident.minimum_temperature),
+            _optional(incident.maximum_temperature),
             "true" if incident.is_test else "false",
         ]
 

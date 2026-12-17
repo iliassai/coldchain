@@ -12,13 +12,11 @@ class IsSensorCredential(BasePermission):
 
 
 class IsHumanOperator(BasePermission):
-    """Allow authenticated Cold Chain users, never sensor principals."""
-
-    allowed_roles = {"ADMIN", "OPERATOR_1", "OPERATOR_2", "OPERATOR_3"}
+    """Allow authenticated human accounts, never sensor principals."""
 
     def has_permission(self, request, view):
         return bool(
             request.user
             and request.user.is_authenticated
-            and getattr(request.user, "role", None) in self.allowed_roles
+            and not isinstance(request.user, SensorPrincipal)
         )

@@ -1,5 +1,13 @@
 # Cold Chain implementation checkpoint
 
+## Business-rule alignment update — 17 December 2026
+
+- Professor TP identity model is now represented in code: Django User plus one-to-one OperatorProfile, unique TECH/MANAGER/CEO roles, and superuser-only Django admin account/profile management.
+- Measurement history/charts are available to all authenticated accounts, including TECH and accounts without an operator profile; incident access requires a profile.
+- CEO can edit temperature ranges and export measurements/incidents. CSV date filters require both `from` and `to`, or neither for all rows.
+- Temperature incidents now track observed out-of-range minimum and maximum values; silent incidents keep those fields empty.
+- Code and docs were updated, but migrations and browser flows have not yet been applied/verified. The account migration intentionally stops if legacy data has multiple accounts assigned to the same role.
+
 **Implementation branch:** `feat/cold-chain-backend-v1`
 **Latest verified backend checkpoint:** `1a361b6 fix: normalize user emails on save` (109 tests). The React frontend lives in a separate repository and is not part of this branch.
 

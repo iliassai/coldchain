@@ -16,7 +16,7 @@ class UserModelTests(TestCase):
         self.assertEqual(user.email, "coldchain@example.com")
         self.assertEqual(user.USERNAME_FIELD, "email")
         self.assertTrue(user.check_password("safe-password"))
-        self.assertEqual(user.role, get_user_model().Role.OPERATOR_1)
+        self.assertIsNone(user.role)
 
     def test_email_is_normalized_on_any_save_path(self):
         user = get_user_model()(email="  Mixed@Example.COM ")
@@ -32,9 +32,9 @@ class UserModelTests(TestCase):
         self.assertTrue(user.is_superuser)
         self.assertEqual(user.role, get_user_model().Role.ADMIN)
 
-    def test_admin_user_forms_include_telegram_destination(self):
-        self.assertIn("telegram_chat_id", ColdChainUserCreationForm().fields)
-        self.assertIn("telegram_chat_id", ColdChainUserChangeForm().fields)
+    def test_operator_metadata_is_managed_separately_from_login_user(self):
+        self.assertNotIn("role", ColdChainUserCreationForm().fields)
+        self.assertNotIn("telegram_chat_id", ColdChainUserChangeForm().fields)
 
 
 class BrowserAuthAPITests(TestCase):
@@ -75,7 +75,7 @@ class BrowserAuthAPITests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data["email"], "operator3@example.com")
-        self.assertEqual(response.data["role"], "OPERATOR_3")
+        self.assertEqual(response.data["role"], "CEO")
         self.assertEqual(client.get(self.me_url).status_code, 200)
 
     def test_login_rejects_bad_and_inactive_credentials(self):
@@ -125,7 +125,7 @@ class CurrentUserAPITests(TestCase):
         self.assertEqual(response.data["id"], user.pk)
         self.assertEqual(response.data["email"], "operator3@example.com")
         self.assertEqual(response.data["full_name"], "Operator Three")
-        self.assertEqual(response.data["role"], "OPERATOR_3")
+        self.assertEqual(response.data["role"], "CEO")
         self.assertTrue(response.data["is_active"])
 
     def test_unauthenticated_request_gets_401(self):
@@ -135,7 +135,7 @@ class CurrentUserAPITests(TestCase):
         self.assertNotIn("Basic", response.get("WWW-Authenticate", ""))
 
     def test_basic_auth_is_not_accepted(self):
-        user = get_user_model().objects.create_user("admin@example.com", "safe-password", role="ADMIN")
+        user = get_user_model().objects.create_superuser("admin@example.com", "safe-password")
         token = base64.b64encode(f"{user.email}:safe-password".encode()).decode()
         client = APIClient()
         client.credentials(HTTP_AUTHORIZATION=f"Basic {token}")

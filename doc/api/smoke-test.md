@@ -24,9 +24,9 @@ Demo users:
 | Email | Role | Password (newly created users) |
 | --- | --- | --- |
 | `admin@coldchain.test` | `ADMIN` | `ColdChainDemo2026!` |
-| `n1@coldchain.test` | `OPERATOR_1` | `ColdChainDemo2026!` |
-| `n2@coldchain.test` | `OPERATOR_2` | `ColdChainDemo2026!` |
-| `n3@coldchain.test` | `OPERATOR_3` | `ColdChainDemo2026!` |
+| `n1@coldchain.test` | `TECH` | `ColdChainDemo2026!` |
+| `n2@coldchain.test` | `MANAGER` | `ColdChainDemo2026!` |
+| `n3@coldchain.test` | `CEO` | `ColdChainDemo2026!` |
 
 ## Verify role access
 
@@ -46,7 +46,7 @@ curl -i -u n1@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/ref
 curl -i -u n2@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/refrigerators/$REFRIGERATOR_ID/
 ```
 
-History is restricted to N3 and ADMIN. N1 and N2 receive `403`; N3 and ADMIN receive `200`:
+Measurement charts are available to every signed-in human account, including TECH. CSV exports are restricted to CEO and the Django superuser. Supply both `from` and `to`, or omit both to export all rows:
 
 ```bash
 curl -i -u n1@coldchain.test:ColdChainDemo2026! "http://127.0.0.1:8000/api/v1/refrigerators/$REFRIGERATOR_ID/measurements/"
@@ -55,14 +55,14 @@ curl -i -u n3@coldchain.test:ColdChainDemo2026! "http://127.0.0.1:8000/api/v1/re
 curl -i -u admin@coldchain.test:ColdChainDemo2026! "http://127.0.0.1:8000/api/v1/refrigerators/$REFRIGERATOR_ID/measurements/"
 ```
 
-N1/N2 may list open incidents but cannot request resolved history. The demo seed intentionally creates no incidents, so this verifies access control and the empty-list shape:
+TECH/MANAGER may list open incidents but cannot request resolved history. An authenticated account without an OperatorProfile may see charts but receives `403` for incidents:
 
 ```bash
 curl -i -u n1@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/incidents/
 curl -i -u n1@coldchain.test:ColdChainDemo2026! 'http://127.0.0.1:8000/api/v1/incidents/?status=RESOLVED'
 ```
 
-Management access is shared by N3 and ADMIN; N1/N2 get `403`. This PATCH changes the demo refrigerator's location, so run it only against the local demo database:
+Range and equipment management is shared by CEO and the Django superuser; TECH/MANAGER get `403`:
 
 ```bash
 curl -i -u n1@coldchain.test:ColdChainDemo2026! \
@@ -75,9 +75,9 @@ curl -i -u n3@coldchain.test:ColdChainDemo2026! \
   http://127.0.0.1:8000/api/v1/refrigerators/$REFRIGERATOR_ID/
 ```
 
-Expected: N1 receives `403`; N3 receives `200`. The patch is repeatable. Reset the local database to restore the initial demo location.
+Expected: TECH receives `403`; CEO receives `200`.
 
-CSV exports follow the same N3/ADMIN history permission. N1 and N2 receive `403`; N3 and ADMIN receive `200` with a CSV response:
+CSV exports accept a paired `from`/`to` interval or no dates for all rows. TECH/MANAGER receive `403`; CEO and the Django superuser receive `200` with CSV:
 
 ```bash
 curl -i -u n1@coldchain.test:ColdChainDemo2026! "http://127.0.0.1:8000/api/v1/exports/measurements.csv?refrigerator=$REFRIGERATOR_ID"
@@ -86,7 +86,7 @@ curl -i -u n3@coldchain.test:ColdChainDemo2026! "http://127.0.0.1:8000/api/v1/ex
 curl -i -u admin@coldchain.test:ColdChainDemo2026! "http://127.0.0.1:8000/api/v1/exports/measurements.csv?refrigerator=$REFRIGERATOR_ID"
 ```
 
-Audit access is ADMIN-only. ADMIN receives `200`; N3 receives `403`:
+Audit access is superuser-only. The Django superuser receives `200`; CEO receives `403`:
 
 ```bash
 curl -i -u n3@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/audit-events/

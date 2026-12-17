@@ -16,10 +16,10 @@ COVER = """
   <div class="eyebrow">Cold Chain Monitoring</div>
   <h1>Cahier des charges</h1>
   <p class="subtitle">Supervision de la chaîne du froid, détection d'incidents et gestion des alertes</p>
-  <p class="badge">Version courte · Proposition à valider</p>
+  <p class="badge">Version courte · Règles alignées sur le TP</p>
   <div class="meta">
-    <span>Version 1.4</span>
-    <span>16 décembre 2026</span>
+    <span>Version 1.5</span>
+    <span>17 décembre 2026</span>
     <span>Équipe Cold Chain</span>
   </div>
 </header>

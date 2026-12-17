@@ -214,6 +214,16 @@ def record_measurement(
                     is_test=is_test,
                     test_run_id=test_run_id,
                 ).first()
+                if out_of_range and open_incident is not None:
+                    previous = open_incident.minimum_temperature
+                    if previous is None:
+                        previous = open_incident.trigger_measurement.temperature if open_incident.trigger_measurement else temperature
+                    previous_max = open_incident.maximum_temperature
+                    if previous_max is None:
+                        previous_max = open_incident.trigger_measurement.temperature if open_incident.trigger_measurement else temperature
+                    open_incident.minimum_temperature = min(previous, temperature)
+                    open_incident.maximum_temperature = max(previous_max, temperature)
+                    open_incident.save(update_fields=("minimum_temperature", "maximum_temperature"))
                 resolution_recipient_ids = None
                 any_open_incident = Incident.objects.filter(
                     refrigerator=refrigerator,
@@ -230,6 +240,8 @@ def record_measurement(
                         started_at=sample_time,
                         trigger_measurement=measurement,
                         threshold_policy=policy,
+                        minimum_temperature=measurement.temperature,
+                        maximum_temperature=measurement.temperature,
                         is_test=is_test,
                         test_run_id=test_run_id,
                     )

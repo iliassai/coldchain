@@ -22,9 +22,9 @@ Keep this terminal open. Demo users created by the seed command:
 | Email | Role |
 | --- | --- |
 | `admin@coldchain.test` | `ADMIN` |
-| `n1@coldchain.test` | `OPERATOR_1` |
-| `n2@coldchain.test` | `OPERATOR_2` |
-| `n3@coldchain.test` | `OPERATOR_3` |
+| `n1@coldchain.test` | `TECH` · Technicien |
+| `n2@coldchain.test` | `MANAGER` · Responsable |
+| `n3@coldchain.test` | `CEO` · Direction |
 
 The password for newly created demo users is in [api/smoke-test.md](api/smoke-test.md).
 
@@ -44,7 +44,7 @@ Open `http://127.0.0.1:5173`. The Vite proxy forwards `/api/` to `127.0.0.1:8000
 1. Sign in as `n3@coldchain.test`.
 2. **Réfrigérateurs** shows three demo refrigerators with `4.60 °C`, humidity, threshold `2–8 °C`, and an `OK` badge.
 3. Open **Demo Vaccins**: sensor list, threshold card, temperature chart, and the measurement table.
-4. **Incidents**: no open incidents. As N3, the **Résolus** tab is available and empty.
+4. **Incidents**: no open incidents. As Direction, the **Résolus** tab is available and empty.
 5. Refresh the page: the session persists.
 6. **Déconnexion**: returns to the sign-in screen. A direct `GET /api/v1/users/me/` now returns `401`.
 7. Sign in as `n1@coldchain.test`: the history section says it is restricted, and the **Résolus** tab is hidden. The backend still rejects `GET /api/v1/refrigerators/<id>/measurements/` with `403` if called directly.
@@ -123,5 +123,5 @@ Expected: typecheck/build pass, `6` Vitest tests pass, lint has no errors.
 
 - Wrong password at the API returns `401` with a generic message.
 - Login without `X-CSRFToken` returns `403`.
-- N1/N2 history returns `403`; N3/admin returns `200`.
+- TECH/MANAGER can see measurement charts; CEO/superuser can export CSV and manage ranges.
 - Logout without CSRF returns `403`; with CSRF returns `204`.

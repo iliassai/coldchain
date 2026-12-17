@@ -60,9 +60,7 @@ class AuditEventAPITests(TestCase):
 
     def setUp(self):
         user_model = get_user_model()
-        self.admin = user_model.objects.create_user(
-            "audit-admin@example.com", "test-password", role="ADMIN"
-        )
+        self.admin = user_model.objects.create_superuser("audit-admin@example.com", "test-password")
         self.n3 = user_model.objects.create_user(
             "audit-n3@example.com", "test-password", role="OPERATOR_3"
         )

@@ -1,21 +1,20 @@
 # Coherence report — Cold Chain Monitoring
 
-**Date:** 11 December 2026 (implementation status refreshed after the backend milestone)
-**Scope reviewed:** professor's CDC PDF, HTTP TP in `temp/pythonProject`, MQTT TP in `temp/IOT_MQTT`, MQTT ESP sketch `temp/esp8266_dht_led.ino`, current repository docs, current Django code, firmware, and test suite.  
-**Verdict:** The core business logic of both TPs is compatible with our target vision, but each TP is a simplified pedagogical subset. Our implementation extends the HTTP TP and replaces its shortcuts with the professor's CDC rules. MQTT is the required V1 sensor transport, using the topic UUID as sensor identity through the shared idempotent ingestion service. Backend monitoring, exports, audit, silent-sensor handling, N3 management, API contract, and local smoke data are implemented. Full CDC coverage remains partial because browser authentication, frontend, PostgreSQL verification, and deployment operations are pending.
+**Date:** 17 December 2026
+**Scope reviewed:** professor's `Cold_Chain_TP_final.docx`, `pythonProject/TP_TEST_AND_CONTINUATION_GUIDE.md`, target CDC, current Django and React projects.
+**Verdict:** Where the professor's TP defines account and operator rules, those are now the baseline: Django `User` owns identity/password; `OperatorProfile` is optional and one-to-one; its unique role is `TECH`, `MANAGER`, or `CEO`; superusers manage accounts in Django admin. Any authenticated user can see measurement charts, while incidents require an operator profile. Target-specific rules remain for timed escalation, refrigerator-level incidents, exports, and MQTT.
 
 ---
 
 ## 1. What was reviewed
 
-- Professor's PDF: `temp/Cahier des charges - Cold Chain Monitoring.pdf` (6 pages).
-- HTTP TP assignment text: `/tmp/opencode/enonce.txt`.
+- Professor's assignment: `../Cold_Chain_TP_final.docx` and `pythonProject/TP_TEST_AND_CONTINUATION_GUIDE.md`.
 - HTTP TP source: `temp/pythonProject/` (`DHT/models.py`, `DHT/api.py`, `DHT/views.py`, `DHT/urls.py`, templates, JS, docs).
 - MQTT TP: `temp/TP IoT – Communication MQTT avec Django et ESP8266 (DHT11 + LED).pdf` (7 pages) and `temp/IOT_MQTT/` (Django project, `mqtt_subscriber` management command, Mosquitto settings, dashboard).
 - MQTT ESP sketch: `temp/esp8266_dht_led.ino` (publishes DHT11 readings, subscribes to an LED command topic).
 - Project docs: `README.md`, `doc/backend-architecture.md`, `doc/backend-implementation-plan.md`, `doc/progress.md`, `doc/frontend-*.md`, `doc/sensor-onboarding.md`.
 - Current code: `accounts/`, `monitoring/`, `DHT/`, `projet/`, firmware.
-- Verification run:
+- Previous implementation checkpoint verification (before the 17 Dec alignment changes):
   - `python manage.py check` → no issues.
   - `python manage.py test` → **45 tests passed**.
   - Current branch: `feat/cold-chain-backend-v1`, HEAD `77e998a`.
@@ -35,6 +34,17 @@ The TP and our target project share the same core business logic:
 
 That core is coherent and is preserved in our project.
 
+### Professor TP rules applied on 17 December 2026
+
+- A Django `User` is the login identity. Operator data lives in a separate one-to-one `OperatorProfile`; the superuser is an administrator and does not need an operator profile.
+- The unique operator roles are `TECH`, `MANAGER`, and `CEO`, shown in French as Technicien, Responsable, and Direction. The escalation remains immediate, +1 hour, and +2 hours.
+- A signed-in account without an operator profile may view the refrigerator dashboard and temperature/humidity charts. It receives 403 from incident list/detail and cannot acknowledge or comment. OP1/`TECH` can see charts.
+- The superuser creates the `User` first and the `OperatorProfile` separately in Django admin. The React header links the superuser to that admin.
+- `CEO` and the superuser can manage temperature ranges. Temperature incidents retain the triggering reading and the minimum/maximum out-of-range temperatures observed. Silent incidents have no triggering temperature or extrema.
+- CSV exports are available to `CEO` and the superuser. `from` and `to` filter by measurement time or incident start time; omitting them exports all permitted rows.
+
+The migration converts the existing legacy admin account into a Django superuser and moves operator roles and Telegram destinations to profiles. It stops before changing data if more than one old account has the same operator role, because the professor TP makes each role unique.
+
 However, the TP also contains simplifications that **must not be carried into the final product**:
 
 - fixed 2–8 °C threshold, with no configuration;
@@ -47,7 +57,7 @@ Our current project does not blindly copy these shortcuts. It implements the tar
 
 The newly added **MQTT TP does not change this judgement**. It keeps the same two-field measurement (`temperature`, `humidity`) and adds a broker, a Django subscriber, and an LED actuator. Those are transport and demonstration concerns. The Cold Chain business rules — sensor identity, calibration of the reading to a refrigerator, thresholds, incidents, escalation, ACK, audit — must still be applied by the server. MQTT is now the **required V1 sensor transport**, but it must remain a thin adapter in front of the existing ingestion service; it must not become a second, weaker data path. The topic UUID is accepted as the sensor identifier, validated server-side, while the broker account provides transport authentication.
 
-The main remaining gap is **not business-logic contradiction**; it is **unfinished coverage** of the full CDC: secondary frontend screens and production hardening.
+The remaining work is to apply and verify the new migrations and exercise the updated browser permissions; production hardening and deployment are also outstanding.
 
 ---
 
@@ -174,7 +184,7 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 
 ### 5.1 Implemented and verified
 
-- Custom email user and roles: `ADMIN`, `OPERATOR_1`, `OPERATOR_2`, `OPERATOR_3`.
+- Custom email user, separate one-to-one operator profile, and Django superuser administration.
 - `Refrigerator`, `Sensor`, `SensorCredential`, `ThresholdPolicy`, `Measurement`.
 - Hashed/revocable sensor credentials and one-time provisioning command.
 - Authenticated, idempotent ingestion at `/api/v1/ingest/measurements/`.
@@ -183,26 +193,27 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 - One open live incident per refrigerator across all kinds, database constraint + row lock.
 - Stale and idempotent replay handling.
 - Per-recipient notifications and time-based escalation:
-  - N1 at t=0, N2 at 1 h, N3 at 2 h;
+  - Technicien at t=0, Responsable at 1 h, Direction at 2 h;
   - reminders every 20 min;
   - per-notification ACK deadlines and missed status;
   - retries and cancellation on resolution.
 - Telegram delivery via `dispatch_incident_notifications`.
 - Incident list/detail/timeline APIs.
 - ACK and comment APIs scoped to the notification recipient.
-- Role restrictions: N1/N2 see open incidents only; N3/admin see history.
+- Role restrictions: TECH/MANAGER see open incidents only; CEO/superuser see history. Any signed-in human account may view charts.
 - Admin test simulation with isolated test incidents.
 - Refrigerator list/detail and bounded measurement-history read APIs.
-- Stable current-user endpoint and N3/admin business-management APIs.
-- Filtered measurement and incident CSV exports.
+- Stable current-user endpoint, CEO/superuser business-management APIs, and a React link to Django admin for the superuser.
+- Filtered measurement and incident CSV exports with optional date ranges or full-history export.
+- Temperature incident minimum and maximum out-of-range values, serialized and exported.
 - Append-only audit journal, admin-only audit API, and audited administrative actions.
 - Silent-sensor incidents with recovery on the next valid reading.
 - MQTT ingestion adapter over the shared service with topic-UUID validation.
-- 109 Django tests pass on SQLite; the 104-test suite passed on SQLite and PostgreSQL 17 before the browser-auth milestone. `manage.py check` passes.
+- Previous checkpoint: 109 Django tests passed on SQLite; PostgreSQL 17 checks predate the browser-auth/profile migration changes. These results do not verify the 17 Dec changes.
 
 ### 5.2 Partially implemented
 
-- **Account management:** Django admin supports create/modify/deactivate and roles, and significant changes are audited, but there is no dedicated API/UI.
+- **Account management:** superuser-only Django admin supports separate User and OperatorProfile management; the React app links to Django admin. There is no parallel account CRUD API.
 - **Security:** human auth and RBAC are implemented; HTTPS/TLS deployment, broker authentication, and rate limiting are still operational tasks.
 - **Reliability:** SQLite and PostgreSQL 17 tests pass, including row-locking and database-constraint checks. Deployment-specific worker/provider failure drills remain.
 - **MQTT operations:** the adapter and topic contract are implemented, but the private broker configuration, TLS profile, and long-running deployment remain to be provisioned.
@@ -210,8 +221,7 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 
 ### 5.3 Not implemented / planned
 
-- Dashboard summary API (only if the frontend needs a dedicated aggregate endpoint).
-- Secondary frontend screens (exports, equipment/threshold management, notification preferences) and browser component tests; the separate React repository contains the first live slice.
+- Browser component tests and notification preference controls.
 - Future hardening: login rate limiting and production HTTPS/TLS setup (see `security-policy.md`).
 - Mobile push notifications (V2).
 - Health/readiness endpoints and production observability.
@@ -224,7 +234,7 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 
 ### P0 — required for CDC compliance
 
-1. Frontend web dashboard and date-range history UI (backend read APIs are ready).
+1. Apply migrations, verify preserved accounts/profiles and temperature extrema, then test the browser with profileless, TECH, MANAGER, CEO, and superuser accounts.
 2. Private authenticated MQTT broker/TLS configuration and long-running adapter deployment.
 3. HTTPS/TLS deployment and secrets management.
 

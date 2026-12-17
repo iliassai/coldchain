@@ -32,7 +32,7 @@ DHT11 → ESP8266/NodeMCU → Wi-Fi → broker MQTT → adaptateur → API Djang
 - `doc/backend-architecture.md`, `doc/backend-implementation-plan.md` — architecture et plan backend.
 - `doc/frontend-readiness.md`, `doc/frontend-implementation-plan.md` — portée frontend.
 
-Le backend V1 est complété : API de lecture, adaptateur MQTT, exports CSV, audit append-only, incidents de capteur muet, permissions métier N3 et authentification navigateur par session Django avec CSRF. Les contrôles de santé, la journalisation structurée et les notes d'exploitation sont en place; les tests SQLite et PostgreSQL 17 passent. Il reste le choix de l'hébergement. Le frontend React est un projet séparé; il se connecte à l'API via le proxy same-origin documenté dans `doc/frontend-readiness.md`, et la passation est décrite dans `doc/frontend-implementation-plan.md`.
+Le projet applique les règles d'identité du TP : `User` porte la connexion, un profil `OperatorProfile` optionnel et un-à-un porte le rôle TECH/MANAGER/CEO, et seul le superutilisateur gère les comptes dans Django admin. Les graphiques sont accessibles à tout compte connecté ; les incidents nécessitent un profil opérateur. Les changements de rôles et migrations sont en cours d'application et de vérification ; consultez `doc/coherence-report-tp-cdc.md` et `doc/progress.md` avant toute mise à jour de base. Le frontend React est un projet séparé relié à l'API par le proxy same-origin.
 
 ## Prérequis sous Linux
 

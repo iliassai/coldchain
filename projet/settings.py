@@ -138,7 +138,7 @@ USE_I18N = True
 USE_TZ = True
 
 # Static files
-STATIC_URL = "static/"
+STATIC_URL = "/static/"
 
 # Email: use the console backend unless SMTP credentials are configured.
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")

@@ -228,10 +228,10 @@ em { color: #475569; }
   <div class="eyebrow">Cold Chain Monitoring</div>
   <h1>Cahier des charges</h1>
   <p class="subtitle">Supervision de la chaîne du froid, détection d'incidents et gestion des alertes</p>
-  <p class="badge">Version courte · Proposition à valider</p>
+  <p class="badge">Version courte · Règles alignées sur le TP</p>
   <div class="meta">
-    <span>Version 1.4</span>
-    <span>16 décembre 2026</span>
+    <span>Version 1.5</span>
+    <span>17 décembre 2026</span>
     <span>Équipe Cold Chain</span>
   </div>
 </header>
@@ -245,7 +245,7 @@ em { color: #475569; }
 <li>Recevoir les mesures par MQTT, transport V1 du capteur : broker privé et authentifié, identité portée par l'UUID du capteur dans le topic et validée côté serveur. HTTP(S) reste disponible pour le simulateur et la compatibilité.</li>
 <li>Définir une plage autorisée globale ou propre à chaque réfrigérateur (2–8 °C par défaut).</li>
 <li>Ouvrir un incident dès qu'une mesure sort de la plage, et le clôturer au retour dans la plage.</li>
-<li>Alerter N1, puis N2 et N3 selon une escalade temporelle, avec rappels toutes les 20 minutes.</li>
+<li>Alerter le Technicien, puis le Responsable et la Direction selon une escalade temporelle, avec rappels toutes les 20 minutes.</li>
 <li>Permettre à chaque opérateur d'accuser réception et de commenter, sans arrêter l'escalade.</li>
 <li>Conserver un journal complet des incidents, notifications, accusés et commentaires.</li>
 <li>Afficher un tableau de bord avec les dernières mesures et l'historique par plage de dates.</li>
@@ -260,15 +260,15 @@ em { color: #475569; }
 <thead>
 <tr>
 <th>Capacité</th>
-<th style="text-align: center;">Admin</th>
-<th style="text-align: center;">N1</th>
-<th style="text-align: center;">N2</th>
-<th style="text-align: center;">N3</th>
+<th style="text-align: center;">Superuser Django</th>
+<th style="text-align: center;">TECH</th>
+<th style="text-align: center;">MANAGER</th>
+<th style="text-align: center;">CEO</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Consulter le monitoring et les incidents ouverts</td>
+<td>Consulter le monitoring, les graphiques et les incidents ouverts</td>
 <td style="text-align: center;">Oui (lecture)</td>
 <td style="text-align: center;">Oui</td>
 <td style="text-align: center;">Oui</td>
@@ -334,11 +334,12 @@ em { color: #475569; }
 </table>
 <p><strong>En résumé :</strong></p>
 <ul>
-<li><strong>Administrateur</strong> — profil IT : comptes, rôles, assistance technique via Django admin. Il supervise en lecture seule et ne traite pas les incidents.</li>
-<li><strong>N1</strong> — premier niveau d'intervention, notifié dès l'ouverture.</li>
-<li><strong>N2</strong> — responsable intermédiaire, notifié après 1 heure.</li>
-<li><strong>N3</strong> — responsable métier : toutes les permissions métier (historiques, exports, seuils et équipements). Il ne gère pas les comptes.</li>
+<li><strong>Superutilisateur Django</strong> — crée les comptes <code>User</code>, puis leurs profils opérateur distincts dans Django admin. Il supervise en lecture seule et ne traite pas les incidents.</li>
+<li><strong>Technicien (<code>TECH</code>)</strong> — premier niveau d'intervention, notifié dès l'ouverture.</li>
+<li><strong>Responsable (<code>MANAGER</code>)</strong> — notifié après 1 heure.</li>
+<li><strong>Direction (<code>CEO</code>)</strong> — accès aux historiques, exports, seuils et équipements. Il ne gère pas les comptes.</li>
 </ul>
+<p>Un <code>OperatorProfile</code> est lié à un <code>User</code> par une relation un-à-un. Un compte authentifié sans profil peut consulter les tableaux et graphiques, mais pas les incidents. Les graphiques sont disponibles à tous les opérateurs, y compris <code>TECH</code>.</p>
 <hr />
 <h2>4. Règles métier essentielles</h2>
 <h3>Cycle d'un incident</h3>
@@ -352,6 +353,7 @@ Mesure dans la plage  →  Incident résolu
 <li>Si au moins un capteur actif publie des mesures, aucun incident de silence n'est créé pour les autres capteurs.</li>
 <li>Si tous les capteurs actifs sont sans mesure acceptée depuis 40 minutes, un incident est créé pour le réfrigérateur et suit la même escalade que les incidents de température.</li>
 <li>La première mesure acceptée par n'importe quel capteur résout cet incident. Si elle est hors plage, un incident de température prend le relais sans chevauchement.</li>
+<li>Un incident de température conserve aussi les températures minimale et maximale observées hors plage ; un incident de silence n'a pas de mesure déclenchante ni d'extrêmes.</li>
 </ul>
 <h3>Escalade</h3>
 <table>
@@ -364,17 +366,17 @@ Mesure dans la plage  →  Incident résolu
 </thead>
 <tbody>
 <tr>
-<td>N1</td>
+<td>Technicien (<code>TECH</code>)</td>
 <td>t = 0</td>
 <td>toutes les 20 min</td>
 </tr>
 <tr>
-<td>N2</td>
+<td>Responsable (<code>MANAGER</code>)</td>
 <td>t = 1 h</td>
 <td>toutes les 20 min</td>
 </tr>
 <tr>
-<td>N3</td>
+<td>Direction (<code>CEO</code>)</td>
 <td>t = 2 h</td>
 <td>toutes les 20 min</td>
 </tr>
@@ -438,7 +440,7 @@ Mesure dans la plage  →  Incident résolu
 <td>F4</td>
 <td>Escalade</td>
 <td style="text-align: center;">Must</td>
-<td>N1 à t=0, N2 à 1 h, N3 à 2 h, rappels toutes les 20 min.</td>
+<td>TECH à t=0, MANAGER à 1 h, CEO à 2 h, rappels toutes les 20 min.</td>
 </tr>
 <tr>
 <td>F5</td>
@@ -498,41 +500,40 @@ Mesure dans la plage  →  Incident résolu
 <h2>7. Où en est le prototype</h2>
 <p><strong>Déjà en place :</strong></p>
 <ul>
-<li>Modèle utilisateur et rôles <code>ADMIN</code>, <code>OPERATOR_1</code>, <code>OPERATOR_2</code>, <code>OPERATOR_3</code>.</li>
+<li>Modèle <code>User</code> pour l'identité, profil <code>OperatorProfile</code> séparé en relation un-à-un, superutilisateur Django pour l'administration, rôles TECH/MANAGER/CEO.</li>
 <li>Réfrigérateurs, capteurs, credentials hachés et révocables.</li>
 <li>Seuils globaux et par réfrigérateur, datés et non chevauchants.</li>
 <li>Ingestion authentifiée et idempotente.</li>
 <li>Détection et résolution automatiques des incidents de température.</li>
-<li>Escalade N1/N2/N3 et rappels toutes les 20 minutes via Telegram.</li>
+<li>Escalade Technicien/Responsable/Direction à t=0/+1 h/+2 h et rappels toutes les 20 minutes via Telegram.</li>
 <li>Accusés de réception, commentaires et chronologie.</li>
-<li>45 tests automatisés passent.</li>
+<li>Le dashboard et les graphiques de mesures sont accessibles à tout compte authentifié ; les incidents exigent un profil opérateur.</li>
+<li>Le niveau Direction peut modifier les plages et télécharger les exports CSV avec une période ou sans dates.</li>
+<li>Les incidents de température exposent min/max hors plage ; les incidents de silence gardent une cause sans mesure.</li>
 </ul>
 <p><strong>Reste à faire :</strong></p>
 <ul>
-<li>API de lecture pour le dashboard et l'historique.</li>
-<li>Interface web React avec filtre de dates.</li>
-<li>Exports CSV.</li>
-<li>Journal d'audit générique.</li>
-<li>Incident de réfrigérateur sans mesure récente.</li>
-<li>Permissions métier du N3 (seuils, équipements, historique, exports).</li>
-<li>Adaptateur MQTT V1 (transport requis, non implémenté).</li>
-<li>Vérification PostgreSQL, choix de l'hébergement hors PythonAnywhere et documentation finale.</li>
+<li>Appliquer puis vérifier les migrations de profils et d'extrêmes sur la base locale.</li>
+<li>Vérifier le parcours complet dans le navigateur avec un utilisateur sans profil, TECH, MANAGER, CEO et le superutilisateur.</li>
+<li>Vérifier PostgreSQL et le déploiement du broker MQTT, de l'ordonnanceur et du canal Telegram.</li>
+<li>Choisir l'hébergement hors PythonAnywhere et préparer les sauvegardes/déploiement.</li>
 </ul>
 <hr />
 <h2>8. Décisions actées et points ouverts</h2>
-<p><strong>Décisions confirmées les 11 et 16 décembre 2026 :</strong></p>
+<p><strong>Décisions confirmées les 11, 16 et 17 décembre 2026 :</strong></p>
 <ul>
 <li>Telegram en V1 ; application mobile native en V2.</li>
 <li>Incident après 40 minutes sans mesure de tous les capteurs actifs, résolu à la prochaine mesure acceptée de n'importe quel capteur.</li>
-<li>N3 : toutes les permissions métier (seuils, équipements, historique, exports), sans gestion des comptes.</li>
-<li>Administrateur : comptes, rôles et assistance technique via Django admin ; lecture seule sur les incidents.</li>
+<li>CEO (ancien N3) : plages, équipements, historique et exports ; pas de gestion des comptes.</li>
+<li>Superutilisateur Django : crée d'abord le User, puis son profil opérateur dans Django admin ; lecture seule sur les incidents.</li>
+<li>Règle TP : un compte sans profil peut consulter les graphiques ; un profil opérateur distinct est exigé pour les incidents. Un seul profil est autorisé par rôle.</li>
+<li>Les exports acceptent <code>from</code> et <code>to</code> ; sans dates, toutes les lignes autorisées sont exportées.</li>
 <li>MQTT V1 : broker privé et authentifié, UUID du capteur validé côté serveur, compte partagé accepté ; credentials par capteur en V2.</li>
 <li>Hébergement : PythonAnywhere écarté, cible VPS ou conteneur à choisir.</li>
 </ul>
 <p><strong>Encore à préciser :</strong></p>
 <ol>
-<li><strong>Audit</strong> — administrateur uniquement, ou lecture également pour le N3 ?</li>
-<li><strong>Gestion des comptes</strong> — administration Django en V1, interface dédiée en V2 ?</li>
+<li><strong>Gestion des comptes</strong> — Django admin en V1 ; une interface React dédiée n'est pas prévue dans cette tranche.</li>
 <li><strong>Volumes et conservation</strong> — nombre de réfrigérateurs, capteurs, utilisateurs ; conservation indéfinie sans purge.</li>
 <li><strong>Temps réel</strong> — polling périodique suffisant pour la V1, sans WebSocket ?</li>
 <li><strong>Hébergement</strong> — plateforme et dimensionnement concrets.</li>
@@ -540,10 +541,10 @@ Mesure dans la plage  →  Incident résolu
 <hr />
 <h2>9. Prochaines étapes</h2>
 <ol>
-<li>Valider ce cahier des charges et les points ouverts ci-dessus.</li>
-<li>Compléter le backend : lecture, dashboard, CSV, audit, absence de mesures du réfrigérateur, permissions N3.</li>
-<li>Implémenter l'adaptateur MQTT V1 et le frontend React.</li>
-<li>Tester de bout en bout, choisir l'hébergement, déployer et préparer la démonstration.</li>
+<li>Appliquer les migrations dans le bon environnement et contrôler les profils migrés.</li>
+<li>Vérifier les parcours et les droits dans le navigateur avec chacun des profils.</li>
+<li>Vérifier les exports, les plages, l'historique et les extrêmes d'incident.</li>
+<li>Finaliser le déploiement MQTT, l'ordonnanceur, la sécurité et l'hébergement.</li>
 </ol>
 <hr />
 <h2>Validation</h2>

@@ -91,11 +91,19 @@ class HumanOperatorAPIView(APIView):
 
 
 def _may_view_history(user):
-    return user.role in ("ADMIN", "OPERATOR_3")
+    return user.is_superuser or user.role == "CEO"
+
+
+def _may_view_measurement_history(user):
+    return user.is_authenticated
 
 
 def _may_manage_business(user):
-    return user.role in ("ADMIN", "OPERATOR_3")
+    return user.is_superuser or user.role == "CEO"
+
+
+def _may_view_incidents(user):
+    return user.is_superuser or user.role in {"TECH", "MANAGER", "CEO"}
 
 
 def _include_test_data(request):
@@ -145,6 +153,8 @@ def _query_datetime(request, name):
 def _query_datetime_range(request):
     after = _query_datetime(request, "from")
     before = _query_datetime(request, "to")
+    if (after is None) != (before is None):
+        raise ValidationError({"from": "Provide both 'from' and 'to', or omit both to export all rows."})
     if after and before and after > before:
         raise ValidationError({"from": "Must be earlier than or equal to 'to'."})
     return after, before
@@ -208,6 +218,8 @@ def _guard_export_size(queryset):
 
 class IncidentListView(HumanOperatorAPIView):
     def get(self, request):
+        if not _may_view_incidents(request.user):
+            raise PermissionDenied("An operator profile is required to view incidents.")
         include_test = _include_test_data(request)
         queryset = _accessible_incidents(request.user, include_test=include_test).order_by("-started_at")
         status_filter = request.query_params.get("status", Incident.Status.OPEN)
@@ -246,6 +258,8 @@ class IncidentListView(HumanOperatorAPIView):
 
 class IncidentDetailView(HumanOperatorAPIView):
     def get(self, request, incident_id):
+        if not _may_view_incidents(request.user):
+            raise PermissionDenied("An operator profile is required to view incidents.")
         incident = get_object_or_404(
             _accessible_incidents(request.user, include_test=_include_test_data(request)), pk=incident_id
         )
@@ -254,6 +268,8 @@ class IncidentDetailView(HumanOperatorAPIView):
 
 class IncidentTimelineView(HumanOperatorAPIView):
     def get(self, request, incident_id):
+        if not _may_view_incidents(request.user):
+            raise PermissionDenied("An operator profile is required to view incidents.")
         incident = get_object_or_404(
             _accessible_incidents(request.user, include_test=_include_test_data(request)), pk=incident_id
         )
@@ -316,6 +332,8 @@ class IncidentTimelineView(HumanOperatorAPIView):
 
 class NotificationAcknowledgeView(HumanOperatorAPIView):
     def post(self, request, notification_id):
+        if request.user.role not in {"TECH", "MANAGER", "CEO"}:
+            raise PermissionDenied("An operator profile is required to acknowledge notifications.")
         expired = False
         with transaction.atomic():
             notification = get_object_or_404(
@@ -370,6 +388,8 @@ class NotificationAcknowledgeView(HumanOperatorAPIView):
 
 class NotificationCommentView(HumanOperatorAPIView):
     def post(self, request, notification_id):
+        if request.user.role not in {"TECH", "MANAGER", "CEO"}:
+            raise PermissionDenied("An operator profile is required to comment on incidents.")
         serializer = IncidentCommentCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         with transaction.atomic():
@@ -667,7 +687,7 @@ class ThresholdPolicyCreateView(HumanOperatorAPIView):
 class RefrigeratorMeasurementHistoryView(HumanOperatorAPIView):
     def get(self, request, refrigerator_id):
         refrigerator = get_object_or_404(Refrigerator, pk=refrigerator_id)
-        if not _may_view_history(request.user):
+        if not _may_view_measurement_history(request.user):
             raise PermissionDenied("Your role can only view the latest readings.")
 
         include_test = _include_test_data(request)
@@ -693,7 +713,7 @@ class RefrigeratorMeasurementHistoryView(HumanOperatorAPIView):
 class RefrigeratorMeasurementSummaryView(HumanOperatorAPIView):
     def get(self, request, refrigerator_id):
         refrigerator = get_object_or_404(Refrigerator, pk=refrigerator_id)
-        if not _may_view_history(request.user):
+        if not _may_view_measurement_history(request.user):
             raise PermissionDenied("Your role can only view the latest readings.")
 
         measured_after = _query_datetime(request, "from")
