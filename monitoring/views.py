@@ -24,7 +24,7 @@ from rest_framework.views import APIView
 
 from audit.services import record_audit_event
 
-from .authentication import SensorCredentialAuthentication
+from .authentication import IngestTokenAuthentication
 from .exports import (
     INCIDENT_HEADER,
     MEASUREMENT_HEADER,
@@ -32,7 +32,7 @@ from .exports import (
     incident_rows,
     measurement_rows,
 )
-from .permissions import IsSensorCredential
+from .permissions import IsHumanOperator, IsIngestToken
 from .serializers import (
     IncidentAcknowledgementSerializer,
     IncidentCommentCreateSerializer,
@@ -48,8 +48,6 @@ from .serializers import (
     RefrigeratorDetailSerializer,
     RefrigeratorListSerializer,
     RefrigeratorWriteSerializer,
-    SensorSummarySerializer,
-    SensorWriteSerializer,
     ThresholdPolicySerializer,
     ThresholdPolicyWriteSerializer,
     UserSerializer,
@@ -61,9 +59,7 @@ from .models import (
     IncidentNotification,
     Measurement,
     Refrigerator,
-    Sensor,
 )
-from .permissions import IsHumanOperator
 from .services import record_measurement, replace_threshold_policy
 
 
@@ -115,7 +111,7 @@ def _include_test_data(request):
 
 def _accessible_incidents(user, *, include_test=False):
     queryset = Incident.objects.all().select_related(
-        "refrigerator", "sensor", "threshold_policy", "trigger_measurement", "resolution_measurement"
+        "refrigerator", "threshold_policy", "trigger_measurement", "resolution_measurement"
     )
     if not include_test:
         queryset = queryset.filter(is_test=False)
@@ -425,15 +421,15 @@ class NotificationCommentView(HumanOperatorAPIView):
 
 
 class MeasurementIngestView(APIView):
-    authentication_classes = (SensorCredentialAuthentication,)
-    permission_classes = (IsSensorCredential,)
+    authentication_classes = (IngestTokenAuthentication,)
+    permission_classes = (IsIngestToken,)
 
     def post(self, request):
         serializer = MeasurementIngestSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         measurement, created = record_measurement(
-            sensor_id=request.auth.sensor_id,
+            refrigerator_id=data["refrigerator_id"],
             external_id=data["external_id"],
             temperature=data["temperature"],
             humidity=data.get("humidity"),
@@ -448,8 +444,8 @@ class MeasurementIngestView(APIView):
 class LegacyMeasurementIngestView(APIView):
     """Compatibility adapter for the old temp/hum payload at /api/post."""
 
-    authentication_classes = (SensorCredentialAuthentication,)
-    permission_classes = (IsSensorCredential,)
+    authentication_classes = (IngestTokenAuthentication,)
+    permission_classes = (IsIngestToken,)
 
     def post(self, request):
         external_id = request.headers.get("Idempotency-Key", "").strip()
@@ -462,7 +458,7 @@ class LegacyMeasurementIngestView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         measurement, created = record_measurement(
-            sensor_id=request.auth.sensor_id,
+            refrigerator_id=data["refrigerator_id"],
             external_id=external_id,
             temperature=data["temp"],
             humidity=data.get("hum"),
@@ -524,10 +520,9 @@ class CurrentUserView(APIView):
 
     Session-only: browsers cache HTTP Basic credentials across logout, which
     would silently re-authenticate this endpoint and bypass the login form.
-    Sensor principals authenticate but are rejected by IsHumanOperator with 403.
     """
 
-    authentication_classes = (SessionAuthentication, SensorCredentialAuthentication)
+    authentication_classes = (SessionAuthentication,)
     permission_classes = (IsAuthenticated, IsHumanOperator)
 
     def get_authenticate_header(self, request):
@@ -540,7 +535,7 @@ class CurrentUserView(APIView):
 
 class RefrigeratorListView(HumanOperatorAPIView):
     def get(self, request):
-        queryset = Refrigerator.objects.prefetch_related("sensors").order_by("name")
+        queryset = Refrigerator.objects.order_by("name")
         paginator = DefaultPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
         return paginator.get_paginated_response(RefrigeratorListSerializer(page, many=True).data)
@@ -570,9 +565,7 @@ class RefrigeratorListView(HumanOperatorAPIView):
 
 class RefrigeratorDetailView(HumanOperatorAPIView):
     def get(self, request, refrigerator_id):
-        refrigerator = get_object_or_404(
-            Refrigerator.objects.prefetch_related("sensors"), pk=refrigerator_id
-        )
+        refrigerator = get_object_or_404(Refrigerator, pk=refrigerator_id)
         return Response(RefrigeratorDetailSerializer(refrigerator).data)
 
     def patch(self, request, refrigerator_id):
@@ -598,55 +591,6 @@ class RefrigeratorDetailView(HumanOperatorAPIView):
                 },
             )
         return Response(RefrigeratorDetailSerializer(refrigerator).data)
-
-
-class SensorCreateView(HumanOperatorAPIView):
-    def post(self, request, refrigerator_id):
-        if not _may_manage_business(request.user):
-            raise PermissionDenied("Your role cannot create sensors.")
-        refrigerator = get_object_or_404(Refrigerator, pk=refrigerator_id)
-        serializer = SensorWriteSerializer(
-            data=request.data, context={"refrigerator": refrigerator}
-        )
-        serializer.is_valid(raise_exception=True)
-        with transaction.atomic():
-            sensor = serializer.save(refrigerator=refrigerator)
-            record_audit_event(
-                actor=request.user,
-                action="sensor.created",
-                object_type="sensor",
-                object_id=sensor.pk,
-                metadata={
-                    "refrigerator": str(refrigerator.pk),
-                    "name": sensor.name,
-                    "is_active": sensor.is_active,
-                },
-            )
-        return Response(SensorSummarySerializer(sensor).data, status=status.HTTP_201_CREATED)
-
-
-class SensorUpdateView(HumanOperatorAPIView):
-    def patch(self, request, sensor_id):
-        if not _may_manage_business(request.user):
-            raise PermissionDenied("Your role cannot update sensors.")
-        sensor = get_object_or_404(Sensor.objects.select_related("refrigerator"), pk=sensor_id)
-        serializer = SensorWriteSerializer(sensor, data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        with transaction.atomic():
-            sensor = serializer.save()
-            record_audit_event(
-                actor=request.user,
-                action="sensor.updated",
-                object_type="sensor",
-                object_id=sensor.pk,
-                metadata={
-                    "changed_fields": sorted(serializer.validated_data.keys()),
-                    "refrigerator": str(sensor.refrigerator_id),
-                    "name": sensor.name,
-                    "is_active": sensor.is_active,
-                },
-            )
-        return Response(SensorSummarySerializer(sensor).data)
 
 
 class ThresholdPolicyCreateView(HumanOperatorAPIView):
@@ -696,7 +640,9 @@ class RefrigeratorMeasurementHistoryView(HumanOperatorAPIView):
         if measured_after and measured_before and measured_after > measured_before:
             raise ValidationError({"from": "Must be earlier than or equal to 'to'."})
 
-        queryset = Measurement.objects.filter(sensor__refrigerator=refrigerator).select_related("sensor")
+        queryset = Measurement.objects.filter(refrigerator=refrigerator).select_related(
+            "threshold_policy"
+        )
         if not include_test:
             queryset = queryset.filter(is_test=False)
         if measured_after:
@@ -727,7 +673,7 @@ class RefrigeratorMeasurementSummaryView(HumanOperatorAPIView):
         bucket_count = max(1, ceil((measured_before - measured_after).total_seconds() / bucket_seconds))
         include_test = _include_test_data(request)
         queryset = Measurement.objects.filter(
-            sensor__refrigerator=refrigerator,
+            refrigerator=refrigerator,
             measured_at__gte=measured_after,
             measured_at__lte=measured_before,
         )
@@ -795,18 +741,15 @@ class MeasurementExportView(HumanOperatorAPIView):
 
         include_test = _include_test_data(request)
         refrigerator_id = _query_uuid(request, "refrigerator")
-        sensor_id = _query_uuid(request, "sensor")
         measured_after, measured_before = _query_datetime_range(request)
 
-        queryset = Measurement.objects.select_related("sensor__refrigerator").order_by(
+        queryset = Measurement.objects.select_related("refrigerator").order_by(
             "measured_at", "received_at"
         )
         if not include_test:
             queryset = queryset.filter(is_test=False)
         if refrigerator_id:
-            queryset = queryset.filter(sensor__refrigerator_id=refrigerator_id)
-        if sensor_id:
-            queryset = queryset.filter(sensor_id=sensor_id)
+            queryset = queryset.filter(refrigerator_id=refrigerator_id)
         if measured_after:
             queryset = queryset.filter(measured_at__gte=measured_after)
         if measured_before:
@@ -834,7 +777,6 @@ class IncidentExportView(HumanOperatorAPIView):
 
         queryset = Incident.objects.select_related(
             "refrigerator",
-            "sensor",
             "trigger_measurement",
             "resolution_measurement",
             "threshold_policy",

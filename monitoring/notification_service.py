@@ -33,7 +33,7 @@ def schedule_due_notifications(*, now=None, test_only=False):
     open_incidents = Incident.objects.filter(
         status=Incident.Status.OPEN,
         is_test=test_only,
-    ).select_related("refrigerator", "sensor", "threshold_policy")
+    ).select_related("refrigerator", "threshold_policy")
 
     for incident in open_incidents.iterator():
         for level, (role, offset) in LEVEL_STARTS.items():
@@ -149,23 +149,6 @@ def _notification_text(notification):
     incident = notification.incident
     prefix = "[TEST] " if incident.is_test else ""
     operator_role = notification.recipient.operator_profile.get_role_display()
-    if incident.kind == Incident.Kind.SENSOR_SILENT:
-        if notification.trigger_type == IncidentNotification.TriggerType.MEASUREMENT:
-            measurement = notification.measurement
-            return (
-                f"{prefix}Cold Chain monitoring resumed at {incident.refrigerator.name}\n"
-                f"Reporting sensor: {measurement.sensor.name}\n"
-                f"Reading: {measurement.temperature} °C at {measurement.measured_at.isoformat()}\n"
-                f"No-reading incident is resolved. Notified role: {operator_role}\n"
-                "Open the Cold Chain app to acknowledge this notification and add a comment."
-            )
-        last_seen = incident.sensor.last_seen_at or incident.sensor.created_at
-        return (
-            f"{prefix}Cold Chain has received no readings at {incident.refrigerator.name}\n"
-            f"No active sensor has reported since {last_seen.isoformat() if last_seen else 'unknown'}.\n"
-            f"Notified role: {operator_role}\n"
-            "Open the Cold Chain app to acknowledge this notification and add a comment."
-        )
     if notification.trigger_type == IncidentNotification.TriggerType.MEASUREMENT:
         measurement = notification.measurement
         policy = measurement.threshold_policy
@@ -179,7 +162,7 @@ def _notification_text(notification):
         )
 
     measurement = Measurement.objects.filter(
-        sensor__refrigerator_id=incident.refrigerator_id,
+        refrigerator_id=incident.refrigerator_id,
         is_test=incident.is_test,
         test_run_id=incident.test_run_id,
     ).order_by("-measured_at", "-received_at").first() or incident.trigger_measurement
@@ -218,7 +201,7 @@ def deliver_due_notifications(*, now=None, sender=None, test_only=False):
         with transaction.atomic():
             notification = IncidentNotification.objects.select_for_update(of=("self",)).select_related(
                 "recipient__operator_profile",
-                "incident__refrigerator", "incident__sensor", "incident__trigger_measurement",
+                "incident__refrigerator", "incident__trigger_measurement",
                 "incident__threshold_policy", "measurement__threshold_policy",
             ).get(pk=notification_id)
             if notification.delivery_status != IncidentNotification.DeliveryStatus.SCHEDULED:

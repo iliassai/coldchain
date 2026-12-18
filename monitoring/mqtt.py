@@ -1,9 +1,7 @@
-"""Pure MQTT measurement handling.
+"""MQTT message handling.
 
-The broker client lives in the ``mqtt_ingest`` management command. This module
-only turns a topic and payload into a validated call to ``record_measurement``,
-so it can be tested without a live broker and keeps the topic/identity rules in
-one place.
+The broker client lives in ``mqtt_ingest``; this module validates one topic and
+payload and forwards it to the shared ingestion service.
 """
 
 import json
@@ -13,7 +11,7 @@ from dataclasses import dataclass
 
 from rest_framework.exceptions import ValidationError
 
-from .models import Sensor
+from .models import Refrigerator
 from .serializers import MqttMeasurementIngestSerializer
 from .services import IdempotencyConflict, ThresholdNotConfigured, record_measurement
 
@@ -23,9 +21,7 @@ LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
 
 @dataclass(frozen=True)
 class MessageResult:
-    """Outcome of one MQTT message, suitable for logging by the command."""
-
-    status: str  # "accepted" | "duplicate" | "rejected"
+    status: str  # accepted | duplicate | rejected
     code: str
     detail: str = ""
     measurement_id: str | None = None
@@ -35,9 +31,9 @@ class MessageResult:
         return self.status in {"accepted", "duplicate"}
 
 
-def sensor_id_from_topic(topic, topic_prefix=DEFAULT_TOPIC_PREFIX):
-    """Return the sensor UUID encoded in the topic, or None when malformed."""
-    base = f"{topic_prefix.rstrip('/')}/sensors/"
+def refrigerator_id_from_topic(topic, topic_prefix=DEFAULT_TOPIC_PREFIX):
+    """Extract the refrigerator UUID from a valid measurement topic."""
+    base = f"{topic_prefix.rstrip('/')}/refrigerators/"
     suffix = "/measurements"
     if not isinstance(topic, str) or not topic.startswith(base) or not topic.endswith(suffix):
         return None
@@ -51,18 +47,18 @@ def sensor_id_from_topic(topic, topic_prefix=DEFAULT_TOPIC_PREFIX):
 
 
 def handle_message(topic, payload, *, topic_prefix=DEFAULT_TOPIC_PREFIX):
-    """Validate one sensor topic/payload pair and ingest it through the service."""
-    sensor_id = sensor_id_from_topic(topic, topic_prefix)
-    if sensor_id is None:
+    """Validate one MQTT message and ingest it through the domain service."""
+    refrigerator_id = refrigerator_id_from_topic(topic, topic_prefix)
+    if refrigerator_id is None:
         return MessageResult(
-            "rejected", "invalid_topic", "Topic does not match the sensor measurement contract."
+            "rejected", "invalid_topic", "Topic does not match the measurement contract."
         )
 
-    sensor = Sensor.objects.select_related("refrigerator").filter(pk=sensor_id).first()
-    if sensor is None:
-        return MessageResult("rejected", "unknown_sensor", "No sensor matches this topic.")
-    if not sensor.is_active or not sensor.refrigerator.is_active:
-        return MessageResult("rejected", "inactive_sensor", "Sensor or refrigerator is inactive.")
+    refrigerator = Refrigerator.objects.filter(pk=refrigerator_id).first()
+    if refrigerator is None:
+        return MessageResult("rejected", "unknown_refrigerator", "No refrigerator matches this topic.")
+    if not refrigerator.is_active:
+        return MessageResult("rejected", "inactive_refrigerator", "Refrigerator is inactive.")
 
     try:
         if isinstance(payload, bytes):
@@ -79,11 +75,14 @@ def handle_message(topic, payload, *, topic_prefix=DEFAULT_TOPIC_PREFIX):
 
     sample = serializer.validated_data
     measured_at = sample["measured_at"]
-    external_id = sample.get("idempotency_key") or f"mqtt:{sensor_id}:{measured_at.isoformat()}"
+    external_id = (
+        sample.get("idempotency_key")
+        or f"mqtt:{refrigerator_id}:{measured_at.isoformat()}"
+    )
 
     try:
         measurement, created = record_measurement(
-            sensor_id=sensor.pk,
+            refrigerator_id=refrigerator.pk,
             external_id=external_id,
             temperature=sample["temperature"],
             humidity=sample.get("humidity"),
@@ -99,12 +98,9 @@ def handle_message(topic, payload, *, topic_prefix=DEFAULT_TOPIC_PREFIX):
         )
     except ValidationError as exc:
         detail = str(exc.detail).lower()
-        if "inactive" in detail:
-            code = "inactive_sensor"
-        elif "future" in detail:
-            code = "future_timestamp"
-        else:
-            code = "invalid_payload"
+        code = "inactive_refrigerator" if "inactive" in detail else (
+            "future_timestamp" if "future" in detail else "invalid_payload"
+        )
         return MessageResult("rejected", code, "The measurement was rejected by ingestion.")
 
     if not created:
@@ -174,7 +170,6 @@ class MqttConfig:
         reconnect_max_delay = _env_int(
             env, "MQTT_RECONNECT_MAX_DELAY", 60, minimum=reconnect_min_delay
         )
-
         if allow_anonymous:
             if host not in LOOPBACK_HOSTS:
                 raise ValueError("MQTT_ALLOW_ANONYMOUS is only permitted against a loopback broker.")
@@ -182,7 +177,6 @@ class MqttConfig:
             raise ValueError(
                 "MQTT_USERNAME and MQTT_PASSWORD are required unless MQTT_ALLOW_ANONYMOUS=true."
             )
-
         return cls(
             host=host,
             port=port,
@@ -199,4 +193,4 @@ class MqttConfig:
 
     @property
     def subscription_topic(self):
-        return f"{self.topic_prefix}/sensors/+/measurements"
+        return f"{self.topic_prefix}/refrigerators/+/measurements"

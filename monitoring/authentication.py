@@ -1,45 +1,30 @@
-from dataclasses import dataclass
+import hmac
 
-from django.core.exceptions import ValidationError as DjangoValidationError
-from django.utils import timezone
-from rest_framework.authentication import BaseAuthentication, get_authorization_header
+from django.conf import settings
+from rest_framework.authentication import BaseAuthentication
 from rest_framework.exceptions import AuthenticationFailed
 
-from .models import SensorCredential
+
+class IngestPrincipal:
+    """Principal for the shared simulator/HTTP ingestion token."""
+
+    is_authenticated = False
+    is_operator = False
 
 
-@dataclass(frozen=True)
-class SensorPrincipal:
-    sensor_id: object
-    is_authenticated: bool = True
-    is_anonymous: bool = False
+class IngestTokenAuthentication(BaseAuthentication):
+    """Token auth for the HTTP simulator path: `Authorization: Ingest <token>`."""
 
-
-class SensorCredentialAuthentication(BaseAuthentication):
-    """Authenticate `Authorization: Sensor <credential-uuid>.<secret>`."""
-
-    keyword = b"sensor"
+    keyword = "Ingest"
 
     def authenticate(self, request):
-        parts = get_authorization_header(request).split()
-        if not parts:
+        header = request.META.get("HTTP_AUTHORIZATION", "").split()
+        if not header or header[0].lower() != self.keyword.lower():
             return None
-        if parts[0].lower() != self.keyword:
-            return None
-        if len(parts) != 2:
-            raise AuthenticationFailed("Invalid sensor authorization header.")
-
-        try:
-            token_id, secret = parts[1].decode("ascii").split(".", 1)
-            credential = SensorCredential.objects.select_related("sensor", "sensor__refrigerator").get(pk=token_id)
-        except (UnicodeDecodeError, ValueError, DjangoValidationError, SensorCredential.DoesNotExist):
-            raise AuthenticationFailed("Invalid sensor credential.") from None
-
-        if not credential.is_valid or not credential.matches(secret):
-            raise AuthenticationFailed("Invalid sensor credential.")
-
-        SensorCredential.objects.filter(pk=credential.pk).update(last_used_at=timezone.now())
-        return SensorPrincipal(sensor_id=credential.sensor_id), credential
-
-    def authenticate_header(self, request):
-        return "Sensor"
+        if len(header) != 2:
+            raise AuthenticationFailed("Invalid ingest authorization header.")
+        expected = getattr(settings, "INGEST_TOKEN", "")
+        if not expected or not hmac.compare_digest(header[1], expected):
+            raise AuthenticationFailed("Invalid ingest token.")
+        principal = IngestPrincipal()
+        return principal, principal

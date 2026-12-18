@@ -8,8 +8,8 @@ Application Django pour le projet IoT **Cold Chain** : recevoir les mesures de t
 DHT11 → ESP8266/NodeMCU → Wi-Fi → broker MQTT → adaptateur → API Django → SQLite → tableau de bord
 ```
 
-- `monitoring/models.py` définit les réfrigérateurs, capteurs, identifiants capteur, seuils et mesures.
-- `monitoring/` authentifie les requêtes capteur et enregistre les mesures de façon idempotente.
+- `monitoring/models.py` définit les réfrigérateurs, seuils, mesures et incidents.
+- `monitoring/` enregistre les mesures de façon idempotente (MQTT + ingestion HTTP simulée) et gère le cycle d'incident.
 - `accounts/` définit le compte utilisateur email et les rôles.
 - `DHT/` conserve les anciens chemins API pendant la migration.
 - `firmware/esp8266-dht11/` contient le sketch ESP8266 MQTT, sans secrets versionnés.
@@ -17,7 +17,7 @@ DHT11 → ESP8266/NodeMCU → Wi-Fi → broker MQTT → adaptateur → API Djang
 - `DHT/templates/DHT/dashboard.html` affiche la dernière mesure.
 - `projet/` contient la configuration Django.
 
-> `temp/IOT_MQTT/` et `temp/esp8266_dht_led.ino` sont le TP MQTT fourni par l'encadrant. Ils servent de référence pédagogique. MQTT est le transport V1 du capteur : l'UUID du topic identifie le capteur, mais le broker doit être privé et authentifié, et l'adaptateur doit réutiliser le même service métier (identité, idempotence, seuils, incidents) sans écrire directement dans les modèles. Le compte capteur partagé est accepté en V1 ; les credentials par capteur et les ACL par topic sont l'évolution V2. La commande de LED du TP est hors périmètre. Voir `doc/security-policy.md`.
+> `temp/IOT_MQTT/` et `temp/esp8266_dht_led.ino` sont le TP MQTT fourni par l'encadrant (référence). MQTT est le transport : l’UUID du topic identifie le **réfrigérateur** (`coldchain/v1/refrigerators/<uuid>/measurements`). Le broker doit être privé/authentifié ; l’adaptateur réutilise le même service métier (idempotence, seuils, incidents).
 
 ## Documentation de projet
 
@@ -135,9 +135,9 @@ Autorisez le port 8000 dans le pare-feu Linux uniquement sur le réseau local de
 | GET | `http://127.0.0.1:8000/dashboard/` | Afficher le tableau de bord |
 | GET | `http://127.0.0.1:8000/admin/` | Ouvrir l’administration Django |
 
-Le tableau de bord `/dashboard/` est une page statique de développement pendant la construction de l’API de monitoring; elle ne lance pas de requêtes répétées. Les mesures du capteur sont visibles dans `/admin/` sous **Monitoring → Measurements**. Le tableau de bord sera raccordé au nouveau modèle lors d’une tâche frontend/API ultérieure.
+Le tableau de bord `/dashboard/` est une page statique de développement. Les mesures sont visibles dans `/admin/` sous **Monitoring → Measurements**.
 
-Pour tester les seuils et le cycle d’incident sans attendre le capteur, un administrateur peut ouvrir `/admin/` → **Monitoring → Incidents** → **Simulate test reading**. La première lecture hors plage ouvre un incident de test à `t=0`. Chaque lecture test suivante avance le même incident de 20 minutes simulées tout en gardant des horodatages de mesure croissants. Ainsi, la lecture 4 atteint `t=60` et ajoute le niveau 2; la lecture 7 atteint `t=120` et ajoute le niveau 3. Envoyez une lecture dans la plage pour tester les mises à jour finales de tous les niveaux atteints. Les mesures et incidents simulés portent le marqueur **is test**; ils restent séparés des incidents réels et ne modifient pas le dernier contact du capteur.
+Pour tester les seuils et le cycle d’incident sans attendre un appareil, un administrateur peut ouvrir `/admin/` → **Monitoring → Incidents** → **Simulate test reading**. Les mesures/incidents simulés portent le marqueur **is test** et restent séparés des données réelles.
 
 Les routes d’incidents exigent une authentification humaine Django (session ou HTTP Basic; utiliser HTTPS hors développement). Les niveaux 1 et 2 voient uniquement les incidents ouverts; le niveau 3 et l’administrateur peuvent consulter l’historique résolu. Chaque notification Telegram envoyée possède son propre acquittement et sa propre fenêtre de 20 minutes. Les rappels suivants restent dus même si le précédent a été acquitté. Sans acquittement avant l’échéance, la notification apparaît comme **missed** dans la timeline. Un commentaire est associé à une notification acquittée. Tous les niveaux voient les notifications, acquittements et commentaires de la timeline d’un incident ouvert. Les incidents de test administrateur sont exclus de l’API opérateur.
 

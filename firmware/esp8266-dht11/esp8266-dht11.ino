@@ -1,243 +1,229 @@
 #include <ESP8266WiFi.h>
 #include <PubSubClient.h>
 #include <DHT.h>
-#include <time.h>
 
 #include "secrets.h"
 
-#define DHTPIN D2
+#define DHTPIN 2
 #define DHTTYPE DHT11
 
 DHT dht(DHTPIN, DHTTYPE);
 WiFiClient wifiClient;
-PubSubClient mqtt(wifiClient);
+PubSubClient mqttClient(wifiClient);
 
-// Production sampling interval from the project requirements.
-// For short bench tests, temporarily change this to 10000UL.
 const unsigned long SAMPLE_INTERVAL_MS = 20UL * 60UL * 1000UL;
-const unsigned long RETRY_INTERVAL_MS = 15UL * 1000UL;
-const unsigned long DHT_RETRY_INTERVAL_MS = 5UL * 1000UL;
-const unsigned long WIFI_RETRY_MS = 15UL * 1000UL;
-const unsigned long TIME_SYNC_RETRY_MS = 60UL * 1000UL;
-const unsigned long MQTT_RETRY_MIN_MS = 2UL * 1000UL;
-const unsigned long MQTT_RETRY_MAX_MS = 60UL * 1000UL;
-const float TEMP_TEST_OFFSET = 10.0;
-const bool ENABLE_TEMP_TEST_OFFSETS = false;
+const unsigned long WIFI_RETRY_MS = 5000UL;
+const unsigned long MQTT_RETRY_MS = 5000UL;
+const size_t MAX_MQTT_PAYLOAD_BYTES = 512;
 
-uint32_t bootNonce = 0;
-uint32_t postCount = 0;
-
-bool hasPendingReading = false;
-String pendingPayload;
-String pendingSampleId;
-String measurementTopic;
-
-bool hasSampled = false;
 unsigned long lastSampleAt = 0;
-unsigned long lastSampleAttemptAt = 0;
-unsigned long lastPublishAttemptAt = 0;
-unsigned long lastWifiAttemptAt = 0;
-unsigned long lastMqttAttemptAt = 0;
-unsigned long lastTimeSyncAttemptAt = 0;
-unsigned long mqttRetryDelay = MQTT_RETRY_MIN_MS;
-bool timeSyncStarted = false;
+bool hasSampled = false;
+unsigned long nextWifiAttemptAt = 0;
+unsigned long nextMqttAttemptAt = 0;
+String measurementTopic;
+unsigned long sequence = 0;
 
-void connectToWiFi() {
+String jsonEscape(const String &value) {
+  String escaped;
+  escaped.reserve(value.length() + 8);
+  for (size_t index = 0; index < value.length(); index += 1) {
+    const char character = value[index];
+    switch (character) {
+      case '\\':
+        escaped += "\\\\";
+        break;
+      case '"':
+        escaped += "\\\"";
+        break;
+      case '\n':
+        escaped += "\\n";
+        break;
+      case '\r':
+        escaped += "\\r";
+        break;
+      case '\t':
+        escaped += "\\t";
+        break;
+      default:
+        escaped += character;
+        break;
+    }
+  }
+  return escaped;
+}
+
+bool isValidUuid(const char *value) {
+  if (strlen(value) != 36) {
+    return false;
+  }
+  for (size_t index = 0; index < 36; index += 1) {
+    const char character = value[index];
+    const bool dashPosition = index == 8 || index == 13 || index == 18 || index == 23;
+    if (dashPosition) {
+      if (character != '-') {
+        return false;
+      }
+      continue;
+    }
+    const bool isHex =
+      (character >= '0' && character <= '9') ||
+      (character >= 'a' && character <= 'f') ||
+      (character >= 'A' && character <= 'F');
+    if (!isHex) {
+      return false;
+    }
+  }
+  return true;
+}
+
+bool isValidConfig() {
+  bool valid = true;
+  if (strlen(WIFI_SSID) == 0) {
+    Serial.println("Config error: WIFI_SSID is required.");
+    valid = false;
+  }
+  if (strlen(MQTT_HOST) == 0) {
+    Serial.println("Config error: MQTT_HOST is required.");
+    valid = false;
+  }
+  if (MQTT_PORT <= 0 || MQTT_PORT > 65535) {
+    Serial.println("Config error: MQTT_PORT must be between 1 and 65535.");
+    valid = false;
+  }
+  if (strlen(MQTT_USERNAME) == 0) {
+    Serial.println("Config error: MQTT_USERNAME is required for the private broker.");
+    valid = false;
+  }
+  if (strlen(MQTT_PASSWORD) == 0) {
+    Serial.println("Config error: MQTT_PASSWORD is required for the private broker.");
+    valid = false;
+  }
+  if (!isValidUuid(REFRIGERATOR_UUID)) {
+    Serial.println("Config error: REFRIGERATOR_UUID must be a UUID from Django.");
+    valid = false;
+  }
+  return valid;
+}
+
+void connectWifi() {
+  if (WiFi.status() == WL_CONNECTED || millis() < nextWifiAttemptAt) {
+    return;
+  }
+
+  Serial.print("Connecting to Wi-Fi: ");
+  Serial.println(WIFI_SSID);
   WiFi.mode(WIFI_STA);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-
-  Serial.print("\nConnecting to Wi-Fi");
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");
-  }
-
-  Serial.println("\nWi-Fi connected");
-  Serial.print("ESP8266 IP: ");
-  Serial.println(WiFi.localIP());
-
-  // ESP.random() is used after Wi-Fi is active to create a per-boot ID.
-  bootNonce = ESP.random();
+  nextWifiAttemptAt = millis() + WIFI_RETRY_MS;
 }
 
-void maintainWiFi() {
-  if (WiFi.status() == WL_CONNECTED) {
-    return;
-  }
-  if (millis() - lastWifiAttemptAt < WIFI_RETRY_MS) {
+void connectMqtt() {
+  if (WiFi.status() != WL_CONNECTED || mqttClient.connected() || millis() < nextMqttAttemptAt) {
     return;
   }
 
-  lastWifiAttemptAt = millis();
-  Serial.println("Wi-Fi disconnected; reconnecting");
-  WiFi.reconnect();
+  String clientId = String("coldchain-") + String(ESP.getChipId(), HEX);
+  Serial.print("Connecting to MQTT broker as ");
+  Serial.println(clientId);
+
+  const bool connected = mqttClient.connect(
+    clientId.c_str(),
+    MQTT_USERNAME,
+    MQTT_PASSWORD
+  );
+  if (connected) {
+    Serial.println("MQTT connected.");
+    return;
+  }
+
+  Serial.print("MQTT connect failed, rc=");
+  Serial.println(mqttClient.state());
+  nextMqttAttemptAt = millis() + MQTT_RETRY_MS;
 }
 
-bool timeIsValid() {
-  return time(nullptr) > 1700000000;
-}
+bool publishMeasurement() {
+  const float humidity = dht.readHumidity();
+  const float temperature = dht.readTemperature();
 
-void startTimeSync() {
-  // NTP is required so measured_at is a real UTC timestamp, not 1970.
-  configTime(0, 0, "pool.ntp.org", "time.nist.gov");
-  lastTimeSyncAttemptAt = millis();
-  timeSyncStarted = true;
-}
-
-void maintainTime() {
-  if (timeIsValid()) {
-    return;
-  }
-  if (!timeSyncStarted || millis() - lastTimeSyncAttemptAt >= TIME_SYNC_RETRY_MS) {
-    startTimeSync();
-  }
-}
-
-void maintainMqtt() {
-  if (WiFi.status() != WL_CONNECTED) {
-    return;
-  }
-  if (mqtt.connected()) {
-    mqttRetryDelay = MQTT_RETRY_MIN_MS;
-    return;
-  }
-  if (millis() - lastMqttAttemptAt < mqttRetryDelay) {
-    return;
-  }
-
-  lastMqttAttemptAt = millis();
-  String clientId = String("coldchain-esp8266-") + String(ESP.getChipId(), HEX);
-
-  Serial.print("Connecting to MQTT... ");
-  if (mqtt.connect(clientId.c_str(), MQTT_USERNAME, MQTT_PASSWORD)) {
-    Serial.println("connected");
-    mqttRetryDelay = MQTT_RETRY_MIN_MS;
-  } else {
-    Serial.print("failed, rc=");
-    Serial.println(mqtt.state());
-    mqttRetryDelay *= 2;
-    if (mqttRetryDelay > MQTT_RETRY_MAX_MS) {
-      mqttRetryDelay = MQTT_RETRY_MAX_MS;
-    }
-  }
-}
-
-void createPendingReading() {
-  if (!timeIsValid()) {
-    Serial.println("Time not synced; cannot timestamp the reading yet");
-    return;
-  }
-
-  float temperature = dht.readTemperature();
-  float humidity = dht.readHumidity();
-
-  if (isnan(temperature) || isnan(humidity)) {
-    Serial.println("DHT11 read failed");
-    return;
-  }
-
-  postCount++;
-  float postedTemperature = temperature;
-
-  // Test-only values to exercise temperatures outside the configured range.
-  if (ENABLE_TEMP_TEST_OFFSETS) {
-    if (postCount % 5 == 0) {
-      postedTemperature += TEMP_TEST_OFFSET;
-      Serial.println("Test offset applied (+)");
-    } else if (postCount % 3 == 0) {
-      postedTemperature -= TEMP_TEST_OFFSET * 2;
-      Serial.println("Test offset applied (-)");
-    }
-  }
-
-  char timestamp[21];
-  time_t now = time(nullptr);
-  struct tm timeinfo;
-  gmtime_r(&now, &timeinfo);
-  strftime(timestamp, sizeof(timestamp), "%Y-%m-%dT%H:%M:%SZ", &timeinfo);
-
-  // Keep the counter increasing; resetting it could reuse a key in this boot.
-  pendingSampleId = String("esp8266-") + String(ESP.getChipId(), HEX) + "-" +
-                    String(bootNonce, HEX) + "-" + String(postCount);
-  pendingPayload = String("{\"schema_version\":1,\"idempotency_key\":\"") + pendingSampleId +
-                   "\",\"measured_at\":\"" + timestamp +
-                   "\",\"temperature\":" + String(postedTemperature, 1) +
-                   ",\"humidity\":" + String(humidity, 1) + "}";
-  hasPendingReading = true;
-
-  Serial.println("Payload queued: " + pendingPayload);
-  Serial.println("Idempotency key: " + pendingSampleId);
-}
-
-bool publishPendingReading() {
-  if (!mqtt.connected()) {
+  if (isnan(humidity) || isnan(temperature)) {
+    Serial.println("DHT read failed; skipping publish.");
     return false;
   }
 
-  // shortcut: PubSubClient publishes QoS 0. The stable idempotency key makes
-  // retries safe; move to a QoS 1 client if broker-level delivery proof is required.
-  bool published = mqtt.publish(measurementTopic.c_str(), pendingPayload.c_str(), false);
-  Serial.print("MQTT publish: ");
-  Serial.println(published ? "sent" : "failed");
+  sequence += 1;
+  const unsigned long uptimeSeconds = millis() / 1000UL;
+
+  // ISO measured_at is added by the backend when omitted; the idempotency key
+  // keeps retries/restarts from creating duplicate measurements.
+  String payload = "{";
+  payload += "\"schema_version\":1,";
+  payload += "\"idempotency_key\":\"esp8266-";
+  payload += String(ESP.getChipId(), HEX);
+  payload += "-";
+  payload += String(sequence);
+  payload += "-";
+  payload += String(uptimeSeconds);
+  payload += "\",";
+  payload += "\"temperature\":";
+  payload += String(temperature, 2);
+  payload += ",";
+  payload += "\"humidity\":";
+  payload += String(humidity, 2);
+  payload += "}";
+
+  if (payload.length() > MAX_MQTT_PAYLOAD_BYTES) {
+    Serial.println("Payload too large; skipping publish.");
+    return false;
+  }
+
+  Serial.print("Publishing to ");
+  Serial.print(measurementTopic);
+  Serial.print(": ");
+  Serial.println(payload);
+
+  const bool published = mqttClient.publish(measurementTopic.c_str(), payload.c_str(), false);
+  if (!published) {
+    Serial.println("MQTT publish failed.");
+  }
   return published;
 }
 
 void setup() {
   Serial.begin(115200);
   delay(200);
-
   dht.begin();
-  connectToWiFi();
 
-  measurementTopic = String("coldchain/v1/sensors/") + SENSOR_UUID + "/measurements";
-  mqtt.setServer(MQTT_HOST, MQTT_PORT);
-  mqtt.setBufferSize(512);
-  mqtt.setKeepAlive(60);
-  mqtt.setSocketTimeout(10);
-
-  startTimeSync();
-  Serial.print("Waiting for NTP time");
-  for (int i = 0; i < 30 && !timeIsValid(); i++) {
-    delay(500);
-    Serial.print(".");
-  }
-  Serial.println();
-  if (!timeIsValid()) {
-    Serial.println("NTP time not ready; will retry before sampling");
+  if (!isValidConfig()) {
+    Serial.println("Fix secrets.h and reset the board.");
+    while (true) {
+      delay(1000);
+    }
   }
 
-  Serial.println("Publish topic: " + measurementTopic);
+  measurementTopic = String("coldchain/v1/refrigerators/") + REFRIGERATOR_UUID + "/measurements";
+  mqttClient.setServer(MQTT_HOST, MQTT_PORT);
+  mqttClient.setBufferSize(MAX_MQTT_PAYLOAD_BYTES + 64);
+
+  connectWifi();
 }
 
 void loop() {
-  maintainWiFi();
-  maintainTime();
-  maintainMqtt();
-  mqtt.loop();
+  if (WiFi.status() != WL_CONNECTED) {
+    connectWifi();
+  } else {
+    connectMqtt();
+  }
 
-  if (hasPendingReading) {
-    if (lastPublishAttemptAt == 0 || millis() - lastPublishAttemptAt >= RETRY_INTERVAL_MS) {
-      lastPublishAttemptAt = millis();
-      if (publishPendingReading()) {
-        hasPendingReading = false;
-        hasSampled = true;
-        lastSampleAt = millis();
-        Serial.println("Reading accepted");
-      }
+  mqttClient.loop();
+
+  const unsigned long now = millis();
+  const bool sampleDue = !hasSampled || (now - lastSampleAt >= SAMPLE_INTERVAL_MS);
+  if (sampleDue && mqttClient.connected()) {
+    if (publishMeasurement()) {
+      lastSampleAt = now;
+      hasSampled = true;
     }
-    return;
   }
 
-  if (!timeIsValid() || !mqtt.connected()) {
-    return;
-  }
-  if (hasSampled && millis() - lastSampleAt < SAMPLE_INTERVAL_MS) {
-    return;
-  }
-  if (lastSampleAttemptAt != 0 && millis() - lastSampleAttemptAt < DHT_RETRY_INTERVAL_MS) {
-    return;
-  }
-
-  lastSampleAttemptAt = millis();
-  createPendingReading();
+  delay(250);
 }

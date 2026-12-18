@@ -9,13 +9,13 @@ from .models import (
     IncidentNotification,
     Measurement,
     Refrigerator,
-    Sensor,
     ThresholdPolicy,
 )
 from .services import effective_threshold_policy
 
 
 class MeasurementIngestSerializer(serializers.Serializer):
+    refrigerator_id = serializers.UUIDField()
     external_id = serializers.CharField(max_length=128, trim_whitespace=True)
     temperature = serializers.DecimalField(max_digits=6, decimal_places=2)
     humidity = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
@@ -68,6 +68,7 @@ class MqttMeasurementIngestSerializer(serializers.Serializer):
 
 
 class LegacyMeasurementIngestSerializer(serializers.Serializer):
+    refrigerator_id = serializers.UUIDField()
     temp = serializers.DecimalField(max_digits=6, decimal_places=2)
     hum = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
 
@@ -84,7 +85,7 @@ class LegacyMeasurementIngestSerializer(serializers.Serializer):
 
 class MeasurementSerializer(serializers.Serializer):
     id = serializers.UUIDField(read_only=True)
-    sensor = serializers.UUIDField(source="sensor_id", read_only=True)
+    refrigerator = serializers.UUIDField(source="refrigerator_id", read_only=True)
     threshold_policy = serializers.UUIDField(source="threshold_policy_id", read_only=True)
     external_id = serializers.CharField(read_only=True)
     temperature = serializers.DecimalField(max_digits=6, decimal_places=2, read_only=True)
@@ -98,7 +99,7 @@ class MeasurementHistorySerializer(serializers.ModelSerializer):
         model = Measurement
         fields = (
             "id",
-            "sensor",
+            "refrigerator",
             "temperature",
             "humidity",
             "measured_at",
@@ -124,13 +125,6 @@ class LoginSerializer(serializers.Serializer):
 
     def validate_email(self, value):
         return value.strip().lower()
-
-
-class SensorSummarySerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Sensor
-        fields = ("id", "name", "is_active", "last_seen_at")
-        read_only_fields = fields
 
 
 class ThresholdPolicySummarySerializer(serializers.ModelSerializer):
@@ -185,26 +179,6 @@ class RefrigeratorWriteSerializer(serializers.ModelSerializer):
         }
 
 
-class SensorWriteSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Sensor
-        fields = ("name", "is_active")
-        extra_kwargs = {"is_active": {"required": False}}
-
-    def validate_name(self, value):
-        refrigerator = self.instance.refrigerator if self.instance else self.context.get("refrigerator")
-        if refrigerator is None:
-            return value
-        queryset = Sensor.objects.filter(refrigerator=refrigerator, name=value)
-        if self.instance is not None:
-            queryset = queryset.exclude(pk=self.instance.pk)
-        if queryset.exists():
-            raise serializers.ValidationError(
-                "A sensor with this name already exists in this refrigerator."
-            )
-        return value
-
-
 class LatestReadingSerializer(serializers.ModelSerializer):
     class Meta:
         model = Measurement
@@ -213,7 +187,6 @@ class LatestReadingSerializer(serializers.ModelSerializer):
 
 
 class RefrigeratorListSerializer(serializers.ModelSerializer):
-    sensors = SensorSummarySerializer(many=True, read_only=True)
     threshold_policy = serializers.SerializerMethodField()
     latest_reading = serializers.SerializerMethodField()
     open_incident_count = serializers.SerializerMethodField()
@@ -226,7 +199,6 @@ class RefrigeratorListSerializer(serializers.ModelSerializer):
             "location",
             "is_active",
             "created_at",
-            "sensors",
             "threshold_policy",
             "latest_reading",
             "open_incident_count",
@@ -239,7 +211,7 @@ class RefrigeratorListSerializer(serializers.ModelSerializer):
 
     def get_latest_reading(self, refrigerator):
         latest = (
-            Measurement.objects.filter(sensor__refrigerator=refrigerator, is_test=False)
+            Measurement.objects.filter(refrigerator=refrigerator, is_test=False)
             .order_by("-measured_at", "-received_at")
             .first()
         )
@@ -254,13 +226,7 @@ class RefrigeratorListSerializer(serializers.ModelSerializer):
 
 
 class RefrigeratorDetailSerializer(RefrigeratorListSerializer):
-    sensor_count = serializers.SerializerMethodField()
-
-    class Meta(RefrigeratorListSerializer.Meta):
-        fields = RefrigeratorListSerializer.Meta.fields + ("sensor_count",)
-
-    def get_sensor_count(self, refrigerator):
-        return refrigerator.sensors.count()
+    pass
 
 
 class LegacyMeasurementResponseSerializer(serializers.Serializer):
@@ -272,7 +238,7 @@ class LegacyMeasurementResponseSerializer(serializers.Serializer):
 
 class IncidentMeasurementSerializer(serializers.Serializer):
     id = serializers.UUIDField(read_only=True)
-    sensor = serializers.UUIDField(source="sensor_id", read_only=True)
+    refrigerator = serializers.UUIDField(source="refrigerator_id", read_only=True)
     temperature = serializers.DecimalField(max_digits=6, decimal_places=2, read_only=True)
     humidity = serializers.DecimalField(max_digits=5, decimal_places=2, allow_null=True, read_only=True)
     measured_at = serializers.DateTimeField(read_only=True)
@@ -336,7 +302,6 @@ class ThresholdPolicySnapshotSerializer(serializers.Serializer):
 
 class IncidentSerializer(serializers.ModelSerializer):
     refrigerator = serializers.SerializerMethodField()
-    sensor = serializers.SerializerMethodField()
     trigger_measurement = IncidentMeasurementSerializer(read_only=True)
     resolution_measurement = IncidentMeasurementSerializer(read_only=True)
     threshold_policy = ThresholdPolicySnapshotSerializer(read_only=True, allow_null=True)
@@ -346,7 +311,6 @@ class IncidentSerializer(serializers.ModelSerializer):
         fields = (
             "id",
             "refrigerator",
-            "sensor",
             "kind",
             "status",
             "is_test",
@@ -361,9 +325,6 @@ class IncidentSerializer(serializers.ModelSerializer):
 
     def get_refrigerator(self, incident):
         return {"id": str(incident.refrigerator_id), "name": incident.refrigerator.name}
-
-    def get_sensor(self, incident):
-        return {"id": str(incident.sensor_id), "name": incident.sensor.name}
 
 
 class IncidentCommentCreateSerializer(serializers.Serializer):

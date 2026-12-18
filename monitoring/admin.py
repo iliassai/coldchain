@@ -11,7 +11,7 @@ from django.utils import timezone
 from audit.mixins import AuditedModelAdminMixin
 
 from .forms import TestMeasurementForm
-from .models import Incident, IncidentNotification, Measurement, Refrigerator, Sensor, ThresholdPolicy
+from .models import Incident, IncidentNotification, Measurement, Refrigerator, ThresholdPolicy
 from .services import ThresholdNotConfigured, record_measurement
 
 
@@ -22,15 +22,6 @@ class RefrigeratorAdmin(AuditedModelAdminMixin, admin.ModelAdmin):
     list_display = ("name", "location", "is_active", "created_at")
     list_filter = ("is_active",)
     search_fields = ("name", "location")
-
-
-@admin.register(Sensor)
-class SensorAdmin(AuditedModelAdminMixin, admin.ModelAdmin):
-    audit_object_type = "sensor"
-    audit_metadata_fields = ("refrigerator", "name", "is_active")
-    list_display = ("name", "refrigerator", "is_active", "last_seen_at")
-    list_filter = ("is_active", "refrigerator")
-    search_fields = ("name", "refrigerator__name")
 
 
 @admin.register(ThresholdPolicy)
@@ -55,9 +46,9 @@ class ThresholdPolicyAdmin(AuditedModelAdminMixin, admin.ModelAdmin):
 
 @admin.register(Measurement)
 class MeasurementAdmin(admin.ModelAdmin):
-    list_display = ("sensor", "temperature", "humidity", "measured_at", "received_at", "is_test")
-    list_filter = ("is_test", "sensor__refrigerator")
-    search_fields = ("external_id", "sensor__name", "sensor__refrigerator__name")
+    list_display = ("refrigerator", "temperature", "humidity", "measured_at", "received_at", "is_test")
+    list_filter = ("is_test", "refrigerator")
+    search_fields = ("external_id", "refrigerator__name")
     readonly_fields = tuple(field.name for field in Measurement._meta.fields)
 
     def has_add_permission(self, request):
@@ -73,9 +64,9 @@ class MeasurementAdmin(admin.ModelAdmin):
 @admin.register(Incident)
 class IncidentAdmin(admin.ModelAdmin):
     change_list_template = "admin/monitoring/incident/change_list.html"
-    list_display = ("refrigerator", "kind", "status", "started_at", "resolved_at", "sensor", "is_test")
+    list_display = ("refrigerator", "kind", "status", "started_at", "resolved_at", "is_test")
     list_filter = ("is_test", "kind", "status", "refrigerator")
-    search_fields = ("refrigerator__name", "sensor__name")
+    search_fields = ("refrigerator__name",)
     readonly_fields = tuple(field.name for field in Incident._meta.fields)
 
     def get_urls(self):
@@ -97,9 +88,9 @@ class IncidentAdmin(admin.ModelAdmin):
         if request.method == "POST":
             form = TestMeasurementForm(request.POST)
             if form.is_valid():
-                sensor = form.cleaned_data["sensor"]
+                refrigerator = form.cleaned_data["refrigerator"]
                 open_incident = Incident.objects.filter(
-                    refrigerator=sensor.refrigerator,
+                    refrigerator=refrigerator,
                     kind=Incident.Kind.TEMPERATURE_OUT_OF_RANGE,
                     is_test=True,
                     status=Incident.Status.OPEN,
@@ -115,7 +106,7 @@ class IncidentAdmin(admin.ModelAdmin):
                     with transaction.atomic():
                         if open_incident:
                             # Each submitted test reading advances the virtual incident
-                            # clock by one normal 20-minute sensor interval.
+                            # clock by one normal 20-minute reading interval.
                             reading_count = Measurement.objects.filter(
                                 is_test=True, test_run_id=test_run_id
                             ).count()
@@ -124,7 +115,7 @@ class IncidentAdmin(admin.ModelAdmin):
                                 open_incident.started_at = simulated_start
                                 open_incident.save(update_fields=("started_at",))
                         measurement, _created = record_measurement(
-                            sensor_id=sensor.pk,
+                            refrigerator_id=refrigerator.pk,
                             external_id=f"admin-test-{uuid.uuid4()}",
                             temperature=form.cleaned_data["temperature"],
                             humidity=form.cleaned_data["humidity"],
@@ -136,7 +127,7 @@ class IncidentAdmin(admin.ModelAdmin):
                     form.add_error(None, str(exc.detail))
                 else:
                     state = "opened or kept open" if Incident.objects.filter(
-                        refrigerator=sensor.refrigerator,
+                        refrigerator=refrigerator,
                         kind=Incident.Kind.TEMPERATURE_OUT_OF_RANGE,
                         is_test=True,
                         status=Incident.Status.OPEN,

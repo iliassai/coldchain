@@ -1,16 +1,17 @@
 #pragma once
 
-// Copy this file to secrets.h and replace every placeholder.
+// Copy this file to secrets.h (gitignored) and fill in your local values.
 // Do not commit secrets.h.
-const char* WIFI_SSID = "YOUR_WIFI_NAME";
-const char* WIFI_PASSWORD = "YOUR_WIFI_PASSWORD";
 
-// Private MQTT broker on the same trusted network as the ESP8266.
-// Use the broker computer's LAN IP, never localhost/127.0.0.1.
-const char* MQTT_HOST = "192.168.1.50";
-const int MQTT_PORT = 1883;
-const char* MQTT_USERNAME = "coldchain-device";
-const char* MQTT_PASSWORD = "CHANGE_ME";
+// Wi-Fi
+#define WIFI_SSID "YourWifiName"
+#define WIFI_PASSWORD "YourWifiPassword"
 
-// Sensor UUID from Django admin. This is the topic identity, not a password.
-const char* SENSOR_UUID = "PASTE_SENSOR_UUID_HERE";
+// MQTT broker (private, authenticated broker required)
+#define MQTT_HOST "192.168.1.10"
+#define MQTT_PORT 1883
+#define MQTT_USERNAME "coldchain-device"
+#define MQTT_PASSWORD "change-me"
+
+// Refrigerator identity (UUID from Django admin / seed data). This is not a password.
+#define REFRIGERATOR_UUID "00000000-0000-0000-0000-000000000000"

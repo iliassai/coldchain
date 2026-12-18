@@ -10,7 +10,6 @@ import io
 MEASUREMENT_HEADER = (
     "id",
     "refrigerator",
-    "sensor",
     "temperature_c",
     "humidity_percent",
     "measured_at",
@@ -21,7 +20,6 @@ MEASUREMENT_HEADER = (
 INCIDENT_HEADER = (
     "id",
     "refrigerator",
-    "sensor",
     "kind",
     "status",
     "started_at",
@@ -53,8 +51,7 @@ def measurement_rows(queryset):
     for measurement in queryset.iterator(chunk_size=2000):
         yield [
             str(measurement.pk),
-            _safe_text(measurement.sensor.refrigerator.name),
-            _safe_text(measurement.sensor.name),
+            _safe_text(measurement.refrigerator.name),
             measurement.temperature,
             _optional(measurement.humidity),
             measurement.measured_at.isoformat(),
@@ -68,7 +65,6 @@ def incident_rows(queryset):
         yield [
             str(incident.pk),
             _safe_text(incident.refrigerator.name),
-            _safe_text(incident.sensor.name),
             incident.kind,
             incident.status,
             incident.started_at.isoformat(),

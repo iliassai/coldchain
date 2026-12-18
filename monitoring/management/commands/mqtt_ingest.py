@@ -10,7 +10,7 @@ logger = logging.getLogger("coldchain.mqtt")
 
 
 class Command(BaseCommand):
-    help = "Run the long-lived MQTT subscriber that ingests sensor measurements."
+    help = "Run the long-lived MQTT subscriber that ingests refrigerator measurements."
 
     def handle(self, *args, **options):
         import paho.mqtt.client as mqtt
