@@ -1,127 +1,54 @@
-# Manual end-to-end test
+# Test manuel end-to-end (local)
 
-Use a disposable local database. Do not run this against real data.
+Utiliser une base locale jetable (`db-v2.sqlite3`). Ne jamais lancer ceci contre des données réelles.
 
 ## 1. Backend
 
-From the repository root:
+Depuis la racine du dépôt backend :
 
 ```bash
 cp .env.example .env
-# Set DJANGO_DEBUG=true and COLDCHAIN_ALLOW_DEMO_SEED=true in .env.
-set -a
-source .env
-set +a
+# dans .env : DJANGO_DEBUG=true, COLDCHAIN_ALLOW_DEMO_SEED=true, INGEST_TOKEN=local-dev-ingest-token
+set -a; source .env; set +a
 .venv/bin/python manage.py migrate
 .venv/bin/python manage.py seed_demo_data
 .venv/bin/python manage.py runserver 127.0.0.1:8000
 ```
 
-Keep this terminal open. Demo users created by the seed command:
-
-| Email | Role |
-| --- | --- |
-| `admin@coldchain.test` | `ADMIN` |
-| `n1@coldchain.test` | `TECH` · Technicien |
-| `n2@coldchain.test` | `MANAGER` · Responsable |
-| `n3@coldchain.test` | `CEO` · Direction |
-
-The password for newly created demo users is in [api/smoke-test.md](api/smoke-test.md).
+Comptes de démo : `admin@coldchain.test` (ADMIN), `n1@coldchain.test` (TECH), `n2@coldchain.test` (MANAGER), `n3@coldchain.test` (CEO) — mot de passe `ColdChainDemo2026!`.
 
 ## 2. Frontend
 
-The React app is a separate repository. In that repository:
+Dans le dépôt séparé `coldchain-frontend` :
 
 ```bash
 bun install
 bun run dev
 ```
 
-Open `http://127.0.0.1:5173`. The Vite proxy forwards `/api/` to `127.0.0.1:8000`, so session and CSRF cookies stay first-party.
+Ouvrir `http://127.0.0.1:5173`. Le proxy Vite envoie `/api/`, `/admin/` et `/static/` vers Django, donc les cookies restent first-party.
 
-## 3. UI checks
+## 3. Parcours UI
 
-1. Sign in as `n3@coldchain.test`.
-2. **Réfrigérateurs** shows three demo refrigerators with `4.60 °C`, humidity, threshold `2–8 °C`, and an `OK` badge.
-3. Open **Demo Vaccins**: sensor list, threshold card, temperature chart, and the measurement table.
-4. **Incidents**: no open incidents. As Direction, the **Résolus** tab is available and empty.
-5. Refresh the page: the session persists.
-6. **Déconnexion**: returns to the sign-in screen. A direct `GET /api/v1/users/me/` now returns `401`.
-7. Sign in as `n1@coldchain.test`: the history section says it is restricted, and the **Résolus** tab is hidden. The backend still rejects `GET /api/v1/refrigerators/<id>/measurements/` with `403` if called directly.
+1. Se connecter en `n3@coldchain.test` (CEO).
+2. **Réfrigérateurs** : 3 frigos de démo, dernière mesure, humidité, plage `2–8 °C`, badge `OK` (ou `ALERTE` si incident ouvert).
+3. Ouvrir **Demo Vaccins** : carte plage (lecture seule ; la modification se fait dans l'admin Django), incidents ouverts, graphique température/humidité, tableau des mesures, bouton **Exporter CSV**.
+4. **Incidents** : onglets Ouverts / Résolus (Résolus visible pour CEO/ADMIN uniquement) et export CSV des incidents.
+5. Se déconnecter, se reconnecter en `n1@coldchain.test` (TECH) : l'onglet **Résolus** et le bouton d'export mesures ont disparu ; l'historique/graphique reste consultable.
+6. Rafraîchir la page : la session persiste. Après déconnexion, `GET /api/v1/users/me/` renvoie `401`.
 
-## 4. MQTT sensor path (optional)
+## 4. Incident de bout en bout
 
-Create a refrigerator, a sensor, and a `2–8 °C` threshold policy in `/admin/`. Note the sensor UUID.
+1. En admin (`admin@coldchain.test`), vérifier qu'une plage globale 2–8 °C existe (**Monitoring → Threshold policies** ; la créer via **Add threshold policy** si besoin).
+2. Ouvrir un incident : envoyer une mesure hors plage via l'API HTTP (voir `api/smoke-test.md` ou `first-run.md`) ou via **Monitoring → Incidents → Simulate test reading** pour un incident de test.
+3. En `n1@coldchain.test`, ouvrir l'incident : la timeline montre la notification de niveau 1. Si elle est envoyée (`Simulation`/Telegram), cocher **Acquitter**, puis saisir un commentaire ; l'acquittement et le commentaire apparaissent dans la timeline.
+4. Résoudre : envoyer une mesure dans la plage (ex. `4.5 °C`). L'incident passe `RESOLVED` ; en `n3` il apparaît dans l'onglet Résolus.
+5. Vérifier qu'un autre opérateur ne peut pas acquitter/commenter la notification d'un autre (commande API `403`).
 
-Create a local authenticated broker:
+## 5. Vérifier l'administration Django
 
-```bash
-sudo apt install mosquitto mosquitto-clients
-sudo mosquitto_passwd -c /etc/mosquitto/passwd coldchain-device
-```
-
-`/etc/mosquitto/conf.d/coldchain.conf`:
-
-```conf
-listener 1883
-allow_anonymous false
-password_file /etc/mosquitto/passwd
-```
-
-Restart Mosquitto, then start the adapter in a second terminal:
-
-```bash
-MQTT_BROKER_HOST=127.0.0.1 \
-MQTT_BROKER_PORT=1883 \
-MQTT_USERNAME=coldchain-device \
-MQTT_PASSWORD='the-password-you-set' \
-.venv/bin/python manage.py mqtt_ingest
-```
-
-Publish a valid reading (use a timestamp that is not in the future):
-
-```bash
-mosquitto_pub -h 127.0.0.1 -p 1883 -u coldchain-device -P 'the-password-you-set' \
-  -t 'coldchain/v1/sensors/<sensor-uuid>/measurements' \
-  -m '{"schema_version":1,"idempotency_key":"manual-1","measured_at":"2026-12-12T10:00:00Z","temperature":4.5,"humidity":55.0}'
-```
-
-Expected:
-
-- Adapter log: `MQTT accepted`.
-- Django admin → **Monitoring → Measurements** shows one row.
-- Repeat the identical publish: `MQTT duplicate`, still one row.
-- Publish `temperature: 9.0` with a new key: `MQTT accepted`, and an open incident appears.
-- Publish to `coldchain/v1/sensors/not-a-uuid/measurements`: `invalid_topic`.
-- Publish `not json`: `invalid_payload`.
-
-The threshold policy must be effective at `measured_at`; a policy created "now" does not apply to an older synthetic timestamp.
-
-## 5. Automated checks
-
-Backend:
-
-```bash
-.venv/bin/python manage.py check
-.venv/bin/python manage.py test
-```
-
-Expected: `109` tests, `2` skipped (PostgreSQL-only).
-
-Frontend repository:
-
-```bash
-bun run typecheck
-bun run test
-bun run lint
-bun run build
-```
-
-Expected: typecheck/build pass, `6` Vitest tests pass, lint has no errors.
-
-## 6. Negative checks
-
-- Wrong password at the API returns `401` with a generic message.
-- Login without `X-CSRFToken` returns `403`.
-- TECH/MANAGER can see measurement charts; CEO/superuser can export CSV and manage ranges.
-- Logout without CSRF returns `403`; with CSRF returns `204`.
+- **Accounts → Users / Operator profiles** : création de compte, rôle unique (`TECH`, `MANAGER`, `CEO`), chat ID Telegram, désactivation.
+- **Monitoring → Refrigerators** : création/modification/désactivation d'un frigo.
+- **Monitoring → Threshold policies → Add threshold policy** : créer une nouvelle plage ; la politique précédente du même périmètre est clôturée automatiquement (visible dans la liste avec `effective_to`).
+- **Monitoring → Incidents → Simulate test reading** : lecture de test ; données marquées `is_test`.
+- **Audit → Audit events** : événements en lecture seule, filtres par action/objet/date.

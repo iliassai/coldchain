@@ -1,5 +1,7 @@
 # Frontend readiness gate
 
+> **Document historique** — ne reflète plus l'état actuel du projet (capteurs, credentials, F11/silence, PostgreSQL et écrans de gestion retirés). Voir [README.md](../README.md), [progress.md](progress.md) et [deploy/README.md](../deploy/README.md).
+
 **Frontend stack target:** React + TypeScript + Vite, with shadcn/ui components.
 **Backend implementation branch:** `feat/cold-chain-backend-v1`
 **Purpose:** Define when the frontend can use real backend data rather than mocks.

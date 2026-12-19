@@ -1,5 +1,7 @@
 # Frontend implementation plan
 
+> **Document historique** — ne reflète plus l'état actuel du projet (capteurs, credentials, F11/silence, PostgreSQL et écrans de gestion retirés). Voir [README.md](../README.md), [progress.md](progress.md) et [deploy/README.md](../deploy/README.md).
+
 **Status:** The first live slice is implemented in the separate frontend repository: sign-in, current role, refrigerator overview, refrigerator detail with history/chart, incident list, and incident timeline with acknowledgement and comments. `bun run typecheck`, `test`, `lint`, and `build` pass there. This repository remains the Django API backend; it no longer contains frontend code.
 **Target:** React + TypeScript + Vite + Tailwind CSS. `shadcn/ui` is optional and not part of the first slice.
 **Frontend repository:** maintain the React app in its own repository, with its own Git history, CI, and deployment. It talks to this backend only through `/api/v1/`.

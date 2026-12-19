@@ -67,6 +67,7 @@ EXPORT_MAX_ROWS = int(os.environ.get("EXPORT_MAX_ROWS", "100000"))
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "projet.middleware.RequestLoggingMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -95,23 +96,21 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "projet.wsgi.application"
 
-# Database
-DATABASE_ENGINE = os.environ.get("DJANGO_DB_ENGINE", "django.db.backends.sqlite3")
-if DATABASE_ENGINE == "django.db.backends.sqlite3":
-    DATABASE_NAME = Path(os.environ.get("DJANGO_DB_NAME", BASE_DIR / "db-v2.sqlite3"))
-    if not DATABASE_NAME.is_absolute():
-        DATABASE_NAME = BASE_DIR / DATABASE_NAME
-else:
-    DATABASE_NAME = os.environ.get("DJANGO_DB_NAME", "coldchain")
+# Database — SQLite only (development and the temporary demo deployment).
+DATABASE_NAME = Path(os.environ.get("DJANGO_DB_NAME", BASE_DIR / "db-v2.sqlite3"))
+if not DATABASE_NAME.is_absolute():
+    DATABASE_NAME = BASE_DIR / DATABASE_NAME
 
 DATABASES = {
     "default": {
-        "ENGINE": DATABASE_ENGINE,
+        "ENGINE": "django.db.backends.sqlite3",
         "NAME": DATABASE_NAME,
-        "USER": os.environ.get("DJANGO_DB_USER", ""),
-        "PASSWORD": os.environ.get("DJANGO_DB_PASSWORD", ""),
-        "HOST": os.environ.get("DJANGO_DB_HOST", ""),
-        "PORT": os.environ.get("DJANGO_DB_PORT", ""),
+        # WAL + busy timeout keep the short-lived demo deployment reliable
+        # when the web process, MQTT adapter and notification cron write together.
+        "OPTIONS": {
+            "timeout": 20,
+            "init_command": "PRAGMA journal_mode=WAL;",
+        },
     }
 }
 
@@ -137,8 +136,9 @@ TIME_ZONE = "UTC"
 USE_I18N = True
 USE_TZ = True
 
-# Static files
+# Static files (Django admin CSS/JS); collect with `manage.py collectstatic`.
 STATIC_URL = "/static/"
+STATIC_ROOT = BASE_DIR / "staticfiles"
 
 # Email: use the console backend unless SMTP credentials are configured.
 EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.gmail.com")

@@ -1,5 +1,7 @@
 # Backend implementation plan
 
+> **Document historique** — ne reflète plus l'état actuel du projet (capteurs, credentials, F11/silence, PostgreSQL et écrans de gestion retirés). Voir [README.md](../README.md), [progress.md](progress.md) et [deploy/README.md](../deploy/README.md).
+
 **Status:** V1 backend features implemented (read APIs, MQTT adapter, CSV exports, audit journal, silent sensors, N3 business APIs, API contract, local seed/smoke workflow, health checks, PostgreSQL verification, and browser session authentication); remaining work is hosting selection and deployment failure drills
 **Architecture reference:** [Backend architecture](backend-architecture.md)
 

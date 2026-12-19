@@ -1,5 +1,7 @@
 # Next backend session — handoff for the coding agent
 
+> **Document historique** — ne reflète plus l'état actuel du projet (capteurs, credentials, F11/silence, PostgreSQL et écrans de gestion retirés). Voir [README.md](../README.md), [progress.md](progress.md) et [deploy/README.md](../deploy/README.md).
+
 > **Updated 17 December 2026:** this handoff predates the professor-TP role alignment. Use `User` + one-to-one `OperatorProfile`, unique TECH/MANAGER/CEO roles, superuser-only account management, and chart access for any signed-in human account. See `coherence-report-tp-cdc.md`; do not apply the legacy role/access notes below.
 
 **Purpose:** start the next backend session with the remaining integration and operational work.

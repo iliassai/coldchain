@@ -1,5 +1,7 @@
 # Frontend kickstart — Cold Chain Monitoring
 
+> **Document historique** — ne reflète plus l'état actuel du projet (capteurs, credentials, F11/silence, PostgreSQL et écrans de gestion retirés). Voir [README.md](../README.md), [progress.md](progress.md) et [deploy/README.md](../deploy/README.md).
+
 **Purpose:** let a frontend agent (or developer) start a React app now, using mock data, without waiting for the backend APIs.
 **Target stack:** React + TypeScript + Vite + Tailwind + shadcn/ui.
 **Repository layout:** the React app lives in its own repository. This repository is the Django API backend; the browser talks to it only through `/api/v1/`. The first live slice is already implemented in that separate repo with Tailwind CSS; `shadcn/ui` remains optional.

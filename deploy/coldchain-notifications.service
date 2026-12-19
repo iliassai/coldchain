@@ -1,0 +1,12 @@
+[Unit]
+Description=Cold Chain incident notifications (Telegram dispatch and escalation)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=coldchain
+Group=coldchain
+WorkingDirectory=/opt/coldchain/backend
+EnvironmentFile=/opt/coldchain/backend/.env
+ExecStart=/opt/coldchain/backend/.venv/bin/python manage.py dispatch_incident_notifications

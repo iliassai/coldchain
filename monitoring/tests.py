@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from decimal import Decimal
 from io import StringIO
@@ -6,6 +7,7 @@ from uuid import uuid4
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -194,24 +196,34 @@ class MqttTests(TestCase):
         self.assertIsNone(refrigerator_id_from_topic("coldchain/v1/sensors/abc/measurements"))
         self.assertIsNone(refrigerator_id_from_topic("bad/topic"))
 
+    @staticmethod
+    def _payload(key="mq1"):
+        return json.dumps(
+            {
+                "schema_version": 1,
+                "idempotency_key": key,
+                "temperature": 5.1,
+                "humidity": 45,
+                "measured_at": (timezone.now() - timedelta(minutes=1)).isoformat(),
+            }
+        ).encode()
+
     def test_handle_message_accepts_valid_payload(self):
         topic = f"coldchain/v1/refrigerators/{self.fridge.pk}/measurements"
-        payload = b'{"schema_version":1,"idempotency_key":"mq1","temperature":5.1,"humidity":45,"measured_at":"2026-12-18T15:00:00Z"}'
-        res = handle_message(topic, payload)
+        res = handle_message(topic, self._payload())
         self.assertEqual(res.status, "accepted")
         self.assertEqual(Measurement.objects.count(), 1)
 
     def test_handle_message_duplicate(self):
         topic = f"coldchain/v1/refrigerators/{self.fridge.pk}/measurements"
-        payload = b'{"schema_version":1,"idempotency_key":"mq1","temperature":5.1,"humidity":45,"measured_at":"2026-12-18T15:00:00Z"}'
+        payload = self._payload()
         handle_message(topic, payload)
         res = handle_message(topic, payload)
         self.assertEqual(res.status, "duplicate")
 
     def test_unknown_refrigerator(self):
         topic = f"coldchain/v1/refrigerators/{uuid4()}/measurements"
-        payload = b'{"schema_version":1,"idempotency_key":"mq1","temperature":5.1,"measured_at":"2026-12-18T15:00:00Z"}'
-        res = handle_message(topic, payload)
+        res = handle_message(topic, self._payload())
         self.assertEqual(res.code, "unknown_refrigerator")
 
     def test_invalid_payload(self):
@@ -261,24 +273,37 @@ class ReadApiTests(TestCase):
         self.assertIn("refrigerator", header)
 
 
-class RolePermissionTests(TestCase):
+class ThresholdAdminTests(TestCase):
     def setUp(self):
-        self.fridge = Refrigerator.objects.create(name="Fridge A")
-        replace_threshold_policy(refrigerator=None, min_temperature=2, max_temperature=8, effective_from=timezone.now() - timedelta(days=1))
+        self.admin = make_user("admin3@test.local", is_superuser=True, password="adminpass123")
+        self.old, _ = replace_threshold_policy(
+            refrigerator=None,
+            min_temperature=2,
+            max_temperature=8,
+            effective_from=timezone.now() - timedelta(days=1),
+        )
+        self.client.force_login(self.admin)
 
-    def test_tech_cannot_create_refrigerator(self):
-        tech = make_user("tech@test.local", role="TECH")
-        client = APIClient()
-        client.force_authenticate(user=tech)
-        res = client.post("/api/v1/refrigerators/", {"name": "X", "location": "L"}, format="json")
-        self.assertEqual(res.status_code, 403)
-
-    def test_admin_can_create_refrigerator(self):
-        admin = make_user("admin2@test.local", is_superuser=True)
-        client = APIClient()
-        client.force_authenticate(user=admin)
-        res = client.post("/api/v1/refrigerators/", {"name": "X", "location": "L"}, format="json")
-        self.assertEqual(res.status_code, 201)
+    def test_admin_add_replaces_open_policy(self):
+        response = self.client.post(
+            reverse("admin:monitoring_thresholdpolicy_add"),
+            {
+                "min_temperature": "3.00",
+                "max_temperature": "7.00",
+                "effective_from": timezone.now().strftime("%Y-%m-%d %H:%M:%S"),
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        self.old.refresh_from_db()
+        self.assertIsNotNone(self.old.effective_to)
+        new = ThresholdPolicy.objects.get(effective_to__isnull=True, refrigerator__isnull=True)
+        self.assertEqual(new.min_temperature, Decimal("3.00"))
+        self.assertEqual(new.created_by, self.admin)
+        self.assertTrue(
+            AuditEvent.objects.filter(
+                action="threshold_policy.created", object_id=str(new.pk)
+            ).exists()
+        )
 
 
 class NotificationTests(TestCase):

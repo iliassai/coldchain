@@ -1,0 +1,4 @@
+# Installer dans /etc/mosquitto/coldchain.acl.
+# Le compte partagé de la maquette peut seulement publier/souscrire aux topics de mesures.
+user coldchain-device
+topic readwrite coldchain/v1/refrigerators/+/measurements

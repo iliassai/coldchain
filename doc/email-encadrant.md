@@ -1,5 +1,7 @@
 # Email à l'encadrant
 
+> **Document historique** — ne reflète plus l'état actuel du projet (capteurs, credentials, F11/silence, PostgreSQL et écrans de gestion retirés). Voir [README.md](../README.md), [progress.md](progress.md) et [deploy/README.md](../deploy/README.md).
+
 **Objet :** Proposition de cahier des charges — Cold Chain Monitoring
 
 ---

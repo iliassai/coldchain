@@ -1,6 +1,5 @@
 from django.urls import path
 
-from audit.views import AuditEventListView
 from monitoring.views import (
     AuthCSRFView,
     AuthLoginView,
@@ -18,7 +17,6 @@ from monitoring.views import (
     RefrigeratorListView,
     RefrigeratorMeasurementHistoryView,
     RefrigeratorMeasurementSummaryView,
-    ThresholdPolicyCreateView,
 )
 from monitoring.health import live, ready
 
@@ -47,12 +45,6 @@ urlpatterns = [
         RefrigeratorMeasurementHistoryView.as_view(),
         name="refrigerator-measurements",
     ),
-    path(
-        "api/v1/refrigerators/<uuid:refrigerator_id>/threshold-policies/",
-        ThresholdPolicyCreateView.as_view(),
-        name="refrigerator-threshold-policy-create",
-    ),
-    path("api/v1/threshold-policies/", ThresholdPolicyCreateView.as_view(), name="threshold-policy-create"),
     path("api/v1/exports/measurements.csv", MeasurementExportView.as_view(), name="measurement-export"),
     path("api/v1/exports/incidents.csv", IncidentExportView.as_view(), name="incident-export"),
     path("api/v1/incidents/", IncidentListView.as_view(), name="incident-list"),
@@ -68,5 +60,4 @@ urlpatterns = [
         NotificationCommentView.as_view(),
         name="notification-comments",
     ),
-    path("api/v1/audit-events/", AuditEventListView.as_view(), name="audit-event-list"),
 ]

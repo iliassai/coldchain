@@ -1,57 +1,52 @@
-# Next-agent handoff (Cold Chain simplification)
+# Next-agent handoff (Cold Chain, état final 2026-12-19)
 
-Date: 2026-12-18. Branch: `feat/cold-chain-backend-v1` (backend), `main` (frontend).
+## État actuel
 
-## What was done (current state)
+- **Backend** : dépôt `coldchain`, branche `feat/cold-chain-backend-v1` (modifications de simplification/déploiement à commiter/fusionner dans `master`). Python via `.venv/bin/python`.
+- **Frontend** : dépôt séparé `coldchain-frontend`, branche `main` (modifications à commiter).
+- **Périmètre Option A appliqué** : pas de capteurs/credentials, pas de F11/silence ; le réfrigérateur est l'unité de mesure ; gestion comptes/rôles/chat ID/réfrigérateurs/seuils/audit uniquement dans l'admin Django ; SQLite uniquement ; MQTT privé authentifié par mot de passe sans TLS pour la maquette.
+- **Déploiement** : `deploy/README.md` contient la procédure VPS complète (Caddy, gunicorn + WhiteNoise, systemd, Mosquitto, timer notifications, `.env.production.example`, firmware ESP8266). Aucun Docker/PostgreSQL.
 
-- **Simplified to match professor CDC**: MQTT transport kept. `Sensor`/`SensorCredential` removed; **silence detection removed** (`SENSOR_SILENT`, `monitoring/silence.py`, `detect_silent_sensors`, silence settings/tests). Measurements and incidents attach directly to `Refrigerator`.
-- **MQTT** (real broker, e.g. Mosquitto): Django subscribes via `manage.py mqtt_ingest` (Django is NOT a broker).
-  - Topic: `coldchain/v1/refrigerators/<refrigerator-uuid>/measurements`
-  - Payload: `{"schema_version":1,"idempotency_key":"...","temperature":4.7,"humidity":54.0,"measured_at":"2026-...Z"}`
-- **HTTP ingest (simulator/compat)**: `Authorization: Ingest <INGEST_TOKEN>` + body field `refrigerator_id` (UUID). Endpoints: `POST /api/v1/ingest/measurements/` and legacy `POST /api/post` (needs `Idempotency-Key`).
-- **Domain**: `record_measurement(refrigerator_id=...)` is the single ingestion path; idempotency on `(refrigerator, external_id)`; opens/updates/resolves `TEMPERATURE_OUT_OF_RANGE` incidents + audit + notifications.
-- **Migrations** regenerated fresh (`monitoring/migrations/0001_initial.py`) — no prod DB to preserve. Local DB was recreated.
-- **.env / .env.example** configured for local dev (SQLite, DEBUG, seed enabled, ingest token, MQTT localhost anonymous). `.env` is gitignored.
-- **Seed** (`manage.py seed_demo_data`) creates 3 fridges, global 2–8°C threshold, 4 demo users (`admin/n1/n2/n3@coldchain.test`, password `ColdChainDemo2026!`), sample measurements + 1 OPEN incident.
-- **Frontend** (`coldchain-frontend`): removed sensor/silence fields/UI; typecheck + vitest pass.
-- **Firmware** updated to `REFRIGERATOR_UUID` + `/refrigerators/<uuid>/...` topic.
-- **Verified locally**: `manage.py check`, migrate, seed, HTTP ingest, MQTT ingest end-to-end against Mosquitto, and **32 backend tests pass** (`.venv/bin/python manage.py test`).
-
-## How to run / test (local)
+## Commandes utiles (depuis `coldchain/`)
 
 ```bash
-cd coldchain
+.venv/bin/python manage.py check
+.venv/bin/python manage.py makemigrations --check --dry-run
+.venv/bin/python manage.py test                  # 30 tests OK
 .venv/bin/python manage.py migrate
-.venv/bin/python manage.py seed_demo_data          # idempotent
+.venv/bin/python manage.py collectstatic --noinput
 .venv/bin/python manage.py runserver 127.0.0.1:8000
-# health: curl -s http://127.0.0.1:8000/api/v1/health/live/
-# read:   curl -s -u admin@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/refrigerators/
-```
-HTTP ingest smoke:
-```bash
-curl -s -X POST http://127.0.0.1:8000/api/v1/ingest/measurements/ \
-  -H "Content-Type: application/json" -H "Authorization: Ingest local-dev-ingest-token" \
-  -d '{"refrigerator_id":"<fridge-uuid>","external_id":"sim-1","temperature":4.5,"humidity":55}'
-```
-MQTT smoke (real broker): run mosquitto on `127.0.0.1:1883` (`allow_anonymous true`), run `.venv/bin/python manage.py mqtt_ingest`, then:
-```bash
-mosquitto_pub -h 127.0.0.1 -p 1883 -t "coldchain/v1/refrigerators/<fridge-uuid>/measurements" \
-  -m '{"schema_version":1,"idempotency_key":"mqtt-1","temperature":5.2,"humidity":50,"measured_at":"2026-12-18T15:00:00Z"}'
 ```
 
-## Important next steps / caveats for the next agent
-
-1. **OpenAPI is stale**: `doc/api/openapi.yaml` still describes the old sensor/silence schema (sensorAuth, `sensor` fields, SENSOR_SILENT, sensor endpoints). Align it to the real API (ingest token, `refrigerator_id`, no sensors/silence). Code is the source of truth.
-2. **Historic CDC docs left untouched on purpose**: `doc/cahier-des-charges-coldchain-v1.md`, `doc/cdc-coldchain-version-courte.*`, `temp/` — keep as professor reference; don't "fix" them except maybe a small note.
-3. **Other docs partially stale**: `doc/security-policy.md`, `doc/backend-architecture.md`, `doc/next-session-backend.md`, `doc/progress.md`, `doc/coherence-report-tp-cdc.md`, `doc/frontend-*`, `doc/api/smoke-test.md`, `doc/sensor-onboarding.md` still mention sensors/silence/credentials. Clean up if needed; `doc/refrigerator-onboarding.md` (or README + firmware/README) now reflects the real flow.
-4. **Auth detail**: ingest uses a shared token (`INGEST_TOKEN`) — fine for local/simulator; for real deployment put broker behind auth/TLS and keep token secret. No cloud config was added.
-5. **Migrations were squashed/reset**: only safe because no shared/prod DB. Do NOT do this on a populated environment; use additive migrations there.
-6. **Frontend** was updated for the new schema but only typechecked/unit-tested; run it against the live API (`bun run dev`) to confirm end-to-end.
-7. **Notifications**: Telegram/email require real creds; scheduling logic exists and is unit-tested, but not exercised end-to-end here.
-
-## Quick sanity commands
+Frontend (depuis `coldchain-frontend/`) :
 
 ```bash
-cd coldchain && .venv/bin/python manage.py test          # 32 tests
-cd coldchain-frontend && bun run typecheck && bun run test
+bun run typecheck && bun run test && bun run lint && bun run build   # 5 tests OK
 ```
+
+Seed local (SQLite + `DJANGO_DEBUG=true` + `COLDCHAIN_ALLOW_DEMO_SEED=true`) : `manage.py seed_demo_data` crée `admin/n1/n2/n3@coldchain.test` / `ColdChainDemo2026!`, 3 frigos et un incident ouvert. Ne jamais l'utiliser en production.
+
+## Vérifié
+
+- 30 tests backend, 5 tests frontend, typecheck/lint/build OK.
+- E2E local réussi sur base SQLite temporaire avec gunicorn `DEBUG=false` et Mosquitto privé (auth + ACL) : rôles/CSRF, ingestion HTTP/legacy/MQTT, incident/timeline/acquittement/commentaire/résolution, exports CSV, 403/404/405/409 attendus, static admin WhiteNoise servie.
+- Les routes supprimées (écriture frigo, création seuil par API, audit API) ne répondent plus.
+
+## Reste à faire / précautions
+
+1. **Déploiement réel** : suivre `deploy/README.md` sur le VPS (DNS A, ports 80/443/1883, modifier domaine/emails/secrets dans Caddyfile et `.env`). Vérifier `caddy validate`, les services systemd, puis un cycle réel avec le firmware ESP8266 dans la chambre.
+2. **Telegram réel** : configurer `TELEGRAM_BOT_TOKEN` et les chat IDs dans **Admin → Operator profiles** ; l'E2E local a simulé l'état `SENT` en base pour tester acquittement/commentaire.
+3. **Secrets** : révoquer/renouveler les secrets présents dans d'anciens commits Git et nettoyer l'historique avant publication ; `.env`, `secrets.h`, `mosquitto.passwd`, `db-v2.sqlite3` ne doivent jamais être commités.
+4. **Git** : commiter les modifications backend sur `feat/cold-chain-backend-v1` puis fusionner dans `master` ; commiter le frontend sur `main`.
+5. **Ne pas modifier** les CDC historiques (`doc/cahier-des-charges-coldchain-v1.md`, `doc/cdc-coldchain-version-courte.*`, `temp/`).
+
+## Références
+
+- [`README.md`](../README.md)
+- [`deploy/README.md`](../deploy/README.md)
+- [`doc/progress.md`](progress.md)
+- [`doc/first-run.md`](first-run.md)
+- [`doc/api/openapi.yaml`](api/openapi.yaml)
+- [`doc/api/smoke-test.md`](api/smoke-test.md)
+- [`doc/operations.md`](operations.md)
+- [`doc/security-policy.md`](security-policy.md)

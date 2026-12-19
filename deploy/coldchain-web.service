@@ -1,0 +1,20 @@
+[Unit]
+Description=Cold Chain Django web application (gunicorn)
+After=network.target
+
+[Service]
+Type=simple
+User=coldchain
+Group=coldchain
+WorkingDirectory=/opt/coldchain/backend
+EnvironmentFile=/opt/coldchain/backend/.env
+ExecStart=/opt/coldchain/backend/.venv/bin/gunicorn projet.wsgi:application \
+    --bind 127.0.0.1:8000 \
+    --workers 1 \
+    --access-logfile - \
+    --error-logfile -
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

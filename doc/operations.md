@@ -1,48 +1,49 @@
-# Operations
+# Opérations (déploiement de démonstration simple)
 
-## Health checks and logs
+Le déploiement cible est volontairement minimal : un VPS, un domaine, Caddy, gunicorn, Mosquitto et **SQLite**. La procédure complète et les fichiers prêts à l'emploi sont dans [`../deploy/README.md`](../deploy/README.md).
 
-- `GET /api/v1/health/live/` reports whether the Django process can serve requests.
-- `GET /api/v1/health/ready/` checks the configured database connection and returns `503` when it is unavailable. It does not expose dependency details. No task queue is configured yet, so queue readiness is not checked.
-- HTTP requests are logged as JSON to stdout with a generated `request_id`; the response includes the same value as `X-Request-ID`. Configure the process supervisor to collect stdout and retain logs. Do not log credentials or tokens.
-- The MQTT adapter emits its own connection, message, and heartbeat logs. Collect those logs with the web process logs.
+## Santé et logs
 
-## Backups and restore
+- `GET /api/v1/health/live/` : le processus Django répond.
+- `GET /api/v1/health/ready/` : vérifie l'accès à la base SQLite (`503` si indisponible).
+- Les requêtes HTTP et l'adaptateur MQTT écrivent des logs JSON sur stdout ; les collecter avec `journalctl -u coldchain-web` et `journalctl -u coldchain-mqtt`.
+- L'admin Django a son CSS/JS servis depuis `STATIC_ROOT` (`staticfiles/`) par WhiteNoise après `manage.py collectstatic` (Caddy proxifie `/static/` vers Django).
 
-- Back up PostgreSQL with `pg_dump --format=custom` and store encrypted copies outside the application host. Keep a retention schedule and record the backup time.
-- Restore into a separate database with `pg_restore`, then verify Django can connect and inspect key monitoring records before directing traffic to it. Run periodic restore drills; a backup without a tested restore is not a recovery plan.
-- For local SQLite development only, stop writers and copy the configured `DJANGO_DB_NAME` file. Do not use a live file copy as a production backup strategy.
+## Base SQLite
 
-## Deploying schema changes
+- Fichier par défaut : `db-v2.sqlite3` (chemin configurable via `DJANGO_DB_NAME`). Activer `WAL` et un timeout de 20 s est déjà configuré dans `settings.py`.
+- Lancer gunicorn avec **1 worker** (ou 2 maximum) pour limiter la contention d'écriture.
+- Sauvegarde (serveur arrêté ou via l'outil sqlite3) :
 
-1. Take and verify a database backup.
-2. Deploy the reviewed application and migration files.
-3. Run `python manage.py migrate` once as a deployment step, not from every web worker.
-4. Check `/api/v1/health/ready/` and review migration/application logs before returning traffic.
-
-Do not use `flush` or recreate the production database to apply migrations. Keep the previous application image available for rollback; schema rollback must be planned per migration because reversing a migration can discard data.
-
-## PostgreSQL integration checks
-
-Install dependencies from `requirements.txt`, provide a disposable PostgreSQL database, and set these environment variables before running the suite:
-
-```sh
-export DJANGO_DB_ENGINE=django.db.backends.postgresql
-export DJANGO_DB_NAME=coldchain
-export DJANGO_DB_USER=coldchain
-export DJANGO_DB_PASSWORD='<test-password>'
-export DJANGO_DB_HOST=127.0.0.1
-export DJANGO_DB_PORT=5432
-python manage.py test
+```bash
+systemctl stop coldchain-web coldchain-mqtt
+cp db-v2.sqlite3 backups/db-v2-$(date +%F-%H%M).sqlite3
+systemctl start coldchain-web coldchain-mqtt
 ```
 
-The test role must be allowed to create the test database (`test_coldchain`). PostgreSQL-specific row-locking and constraint checks are in `monitoring.test_postgres`; they skip on SQLite. Never point the test runner at a production database.
+- Restauration : arrêter les services, remettre le fichier sauvegardé à la place de `db-v2.sqlite3`, redémarrer, vérifier `/api/v1/health/ready/` et l'admin.
+- Ne pas utiliser `flush` ni recréer la base de production pour appliquer une migration : déployer le code puis lancer `manage.py migrate`.
+- `seed_demo_data` est réservé au développement local (SQLite + `DJANGO_DEBUG=true` + `COLDCHAIN_ALLOW_DEMO_SEED=true`). Sur le serveur de démonstration, créer les données dans l'admin (ou copier une base locale déjà remplie avant le démarrage).
 
-## Credential rotation
+## Services à faire tourner
 
-- **Django secret key:** set a new `DJANGO_SECRET_KEY` through the secret manager and restart all Django processes together. Existing signed sessions may become invalid and users may need to sign in again.
-- **Sensor credential:** issue and provision a replacement credential, verify ingestion with it, then revoke the old credential. Never put the secret in logs or source control.
-- **MQTT account/password:** provision the replacement in the private broker and adapter/sensor configuration, restart or reprovision clients, verify connections, then revoke the old account/password. The shared V1 account means rotation affects all devices.
-- **Telegram bot token:** replace `TELEGRAM_BOT_TOKEN` in the secret store and restart notification workers/commands. Never log the token.
+| Service | Commande | Remarque |
+| --- | --- | --- |
+| Web | `gunicorn projet.wsgi:application --bind 127.0.0.1:8000 --workers 1` | Caddy fait le reverse proxy et sert le frontend statique |
+| Adaptateur MQTT | `.venv/bin/python manage.py mqtt_ingest` | Processus long, redémarré par systemd |
+| Notifications | `.venv/bin/python manage.py dispatch_incident_notifications` | Chaque minute via cron ou timer systemd |
+| Broker | `mosquitto` | Écoute sur 1883 avec authentification mot de passe |
 
-Store all production secrets outside source control, restrict access to the operator who deploys them, and record rotation dates without recording secret values.
+## Rotation des secrets
+
+- `DJANGO_SECRET_KEY` : générer une nouvelle valeur aléatoire, la placer dans `.env`, redémarrer le service web (les sessions existantes peuvent être invalidées).
+- `INGEST_TOKEN` : remplacer dans `.env`, redémarrer le web, mettre à jour les simulateurs.
+- Mot de passe MQTT : mettre à jour le fichier `mosquitto_passwd` et redémarrer Mosquitto ; mettre à jour `MQTT_USERNAME/MQTT_PASSWORD` de l'adaptateur (`.env`) et `secrets.h` du firmware.
+- `TELEGRAM_BOT_TOKEN` : remplacer dans `.env`, redémarrer le web et le cron.
+- Ne jamais committer `.env`, `secrets.h` ni les fichiers de mots de passe du broker.
+
+## Limites connues de la démo
+
+- **SQLite** : adapté à quelques réfrigérateurs et quelques utilisateurs ; `select_for_update` est ignoré par SQLite. Pas de haute disponibilité.
+- **MQTT sans TLS** : le mot de passe broker et les mesures circulent en clair. Accepté pour la soutenance et quelques jours d'hébergement ; ne pas réutiliser ce compte ailleurs et ne pas exposer de données sensibles.
+- Pas de notifications mobiles (Telegram uniquement), pas de F11/silence, pas d'entité capteur.

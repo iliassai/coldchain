@@ -1,5 +1,6 @@
 Django==6.1.2
 djangorestframework==3.18.3
+gunicorn==27.0.1
 pyTelegramBotAPI==4.37.1
 paho-mqtt==2.1.0
-psycopg[binary]==3.3.10
+whitenoise==6.12.0

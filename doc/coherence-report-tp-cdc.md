@@ -1,5 +1,7 @@
 # Coherence report — Cold Chain Monitoring
 
+> **Document historique** — ne reflète plus l'état actuel du projet (capteurs, credentials, F11/silence, PostgreSQL et écrans de gestion retirés). Voir [README.md](../README.md), [progress.md](progress.md) et [deploy/README.md](../deploy/README.md).
+
 **Date:** 17 December 2026
 **Scope reviewed:** professor's `Cold_Chain_TP_final.docx`, `pythonProject/TP_TEST_AND_CONTINUATION_GUIDE.md`, target CDC, current Django and React projects.
 **Verdict:** Where the professor's TP defines account and operator rules, those are now the baseline: Django `User` owns identity/password; `OperatorProfile` is optional and one-to-one; its unique role is `TECH`, `MANAGER`, or `CEO`; superusers manage accounts in Django admin. Any authenticated user can see measurement charts, while incidents require an operator profile. Target-specific rules remain for timed escalation, refrigerator-level incidents, exports, and MQTT.

@@ -3,16 +3,22 @@ from datetime import timedelta
 
 from django.contrib import admin
 from django.contrib import messages
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.shortcuts import redirect, render
 from django.urls import path, reverse
 from django.utils import timezone
 
 from audit.mixins import AuditedModelAdminMixin
+from audit.services import record_audit_event
 
-from .forms import TestMeasurementForm
+from .forms import TestMeasurementForm, ThresholdPolicyReplaceForm
 from .models import Incident, IncidentNotification, Measurement, Refrigerator, ThresholdPolicy
-from .services import ThresholdNotConfigured, record_measurement
+from .services import (
+    ThresholdNotConfigured,
+    record_measurement,
+    replace_threshold_policy,
+)
 
 
 @admin.register(Refrigerator)
@@ -36,12 +42,74 @@ class ThresholdPolicyAdmin(AuditedModelAdminMixin, admin.ModelAdmin):
     )
     list_display = ("refrigerator", "min_temperature", "max_temperature", "effective_from", "effective_to", "created_by")
     list_filter = ("refrigerator",)
-    readonly_fields = ("scope_key", "created_at")
+    readonly_fields = ("scope_key", "created_at", "created_by")
 
     def get_readonly_fields(self, request, obj=None):
         if obj is None:
             return self.readonly_fields
         return tuple(field.name for field in obj._meta.fields if field.name != "effective_to")
+
+    def get_urls(self):
+        custom_urls = [
+            path(
+                "add/",
+                self.admin_site.admin_view(self.add_policy_view),
+                name="monitoring_thresholdpolicy_add",
+            ),
+        ]
+        return custom_urls + super().get_urls()
+
+    def add_policy_view(self, request):
+        if not self.has_add_permission(request):
+            raise PermissionDenied
+
+        if request.method == "POST":
+            form = ThresholdPolicyReplaceForm(request.POST)
+            if form.is_valid():
+                data = form.cleaned_data
+                with transaction.atomic():
+                    policy, replaced = replace_threshold_policy(
+                        refrigerator=data["refrigerator"],
+                        min_temperature=data["min_temperature"],
+                        max_temperature=data["max_temperature"],
+                        effective_from=data["effective_from"],
+                        actor=request.user,
+                    )
+                    record_audit_event(
+                        actor=request.user,
+                        action="threshold_policy.created",
+                        object_type="threshold_policy",
+                        object_id=policy.pk,
+                        metadata={
+                            "scope": f"refrigerator:{data['refrigerator'].pk}"
+                            if data["refrigerator"]
+                            else "global",
+                            "min_temperature": str(policy.min_temperature),
+                            "max_temperature": str(policy.max_temperature),
+                            "effective_from": policy.effective_from.isoformat(),
+                            "replaced_policy": str(replaced.pk) if replaced else None,
+                        },
+                    )
+                suffix = " The previous policy for this scope was closed." if replaced else ""
+                self.message_user(
+                    request,
+                    f"Threshold policy {policy.min_temperature}–{policy.max_temperature} °C created.{suffix}",
+                    messages.SUCCESS,
+                )
+                return redirect(reverse("admin:monitoring_thresholdpolicy_changelist"))
+        else:
+            form = ThresholdPolicyReplaceForm()
+
+        context = {
+            **self.admin_site.each_context(request),
+            "opts": self.model._meta,
+            "title": "Create threshold policy",
+            "form": form,
+        }
+        return render(request, "admin/monitoring/thresholdpolicy/add_policy.html", context)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(Measurement)

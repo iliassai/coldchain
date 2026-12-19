@@ -1,0 +1,17 @@
+[Unit]
+Description=Cold Chain MQTT ingestion adapter
+After=network-online.target mosquitto.service
+Wants=network-online.target mosquitto.service
+
+[Service]
+Type=simple
+User=coldchain
+Group=coldchain
+WorkingDirectory=/opt/coldchain/backend
+EnvironmentFile=/opt/coldchain/backend/.env
+ExecStart=/opt/coldchain/backend/.venv/bin/python manage.py mqtt_ingest
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

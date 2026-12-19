@@ -1,109 +1,136 @@
-# Local API seed data and smoke test
+# Smoke test API (local)
 
-This guide uses the OpenAPI contract in [`openapi.yaml`](openapi.yaml). All accounts and measurements below are fake local demo data. The seed command refuses to run unless `DJANGO_DEBUG=true`, `COLDCHAIN_ALLOW_DEMO_SEED=true`, and the configured database engine is SQLite.
+Tests manuels contre un serveur local avec la base de démonstration (`seed_demo_data`). Le contrat complet est dans `openapi.yaml`.
 
-## Initialize a disposable local database
+## Comptes de démonstration
 
-Use a fresh `db-v2.sqlite3` database (or a separate ignored database path) and do not point this setup at production or the legacy `db.sqlite3` file.
-
-```bash
-cp .env.example .env
-# Set DJANGO_DEBUG=true and COLDCHAIN_ALLOW_DEMO_SEED=true in .env for local seeding.
-set -a
-source .env
-set +a
-python manage.py migrate
-python manage.py seed_demo_data
-python manage.py runserver 127.0.0.1:8000
-```
-
-The command creates four demo users, three demo refrigerators, one sensor per refrigerator, a global 2–8 °C threshold, and two in-range measurements per sensor. It is safe to rerun: demo users/devices are looked up by stable names and sample measurements use stable idempotency IDs. Existing accounts are not reset; a conflicting role causes the command to stop. The demo password is `ColdChainDemo2026!` for accounts created by this command. Change or delete these accounts before using any shared environment. No Telegram chat IDs or sensor credentials are generated.
-
-Demo users:
-
-| Email | Role | Password (newly created users) |
+| Email | Rôle | Usage |
 | --- | --- | --- |
-| `admin@coldchain.test` | `ADMIN` | `ColdChainDemo2026!` |
-| `n1@coldchain.test` | `TECH` | `ColdChainDemo2026!` |
-| `n2@coldchain.test` | `MANAGER` | `ColdChainDemo2026!` |
-| `n3@coldchain.test` | `CEO` | `ColdChainDemo2026!` |
+| `admin@coldchain.test` | ADMIN (superuser) | Lecture monitoring/historique/incidents/exports, admin Django (comptes, frigos, seuils, audit) |
+| `n1@coldchain.test` | TECH | Incidents ouverts, acquittement/commentaire de ses notifications |
+| `n2@coldchain.test` | MANAGER | Idem TECH (escalade à 1 h) |
+| `n3@coldchain.test` | CEO | Idem + historique résolu, exports CSV, historique des incidents |
 
-## Verify role access
+Mot de passe : `ColdChainDemo2026!`.
 
-`/api/v1/users/me/` is session-only (HTTP Basic is rejected there so cached browser credentials cannot bypass logout); use the browser session flow below to check identity. HTTP Basic works for the other role checks here.
-
-Set the demo refrigerator UUID from the first list response. These examples use `jq`; replace the placeholder if it is unavailable.
+## 1. Santé et CSRF
 
 ```bash
-REFRIGERATOR_ID=$(curl -sS -u n1@coldchain.test:ColdChainDemo2026! \
-  http://127.0.0.1:8000/api/v1/refrigerators/ | jq -r '.results[] | select(.name == "Demo Vaccins") | .id')
+curl -s http://127.0.0.1:8000/api/v1/health/live/
+# {"status": "ok"}
+
+curl -s -c /tmp/cj.txt http://127.0.0.1:8000/api/v1/auth/csrf/ | tee /tmp/csrf.json
+# {"csrfToken": "..."}
 ```
 
-The following read is available to all four human roles and returns `200`:
+Le cookie `csrftoken` est aussi stocké dans `/tmp/cj.txt`. Récupérer le jeton :
 
 ```bash
-curl -i -u n1@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/refrigerators/
-curl -i -u n2@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/refrigerators/$REFRIGERATOR_ID/
+TOKEN=$(python -c 'import json;print(json.load(open("/tmp/csrf.json"))["csrfToken"])')
 ```
 
-Measurement charts are available to every signed-in human account, including TECH. CSV exports are restricted to CEO and the Django superuser. Supply both `from` and `to`, or omit both to export all rows:
+(ou copier la valeur affichée par la commande précédente).
+
+## 2. Connexion session + CSRF
 
 ```bash
-curl -i -u n1@coldchain.test:ColdChainDemo2026! "http://127.0.0.1:8000/api/v1/refrigerators/$REFRIGERATOR_ID/measurements/"
-curl -i -u n2@coldchain.test:ColdChainDemo2026! "http://127.0.0.1:8000/api/v1/refrigerators/$REFRIGERATOR_ID/measurements/"
-curl -i -u n3@coldchain.test:ColdChainDemo2026! "http://127.0.0.1:8000/api/v1/refrigerators/$REFRIGERATOR_ID/measurements/"
-curl -i -u admin@coldchain.test:ColdChainDemo2026! "http://127.0.0.1:8000/api/v1/refrigerators/$REFRIGERATOR_ID/measurements/"
+curl -s -c /tmp/cj.txt -b /tmp/cj.txt \
+  -H "Content-Type: application/json" \
+  -H "X-CSRFToken: $TOKEN" \
+  -X POST http://127.0.0.1:8000/api/v1/auth/login/ \
+  -d '{"email":"n3@coldchain.test","password":"ColdChainDemo2026!"}'
+# {"id": ..., "email": "n3@coldchain.test", "full_name": "Demo Direction", "role": "CEO", "is_active": true}
 ```
 
-TECH/MANAGER may list open incidents but cannot request resolved history. An authenticated account without an OperatorProfile may see charts but receives `403` for incidents:
+Vérifier la session :
 
 ```bash
-curl -i -u n1@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/incidents/
-curl -i -u n1@coldchain.test:ColdChainDemo2026! 'http://127.0.0.1:8000/api/v1/incidents/?status=RESOLVED'
+curl -s -b /tmp/cj.txt http://127.0.0.1:8000/api/v1/users/me/
 ```
 
-Range and equipment management is shared by CEO and the Django superuser; TECH/MANAGER get `403`:
+Sans authentification, les API de lecture renvoient `403` (et `GET /api/v1/users/me/` renvoie `401`) ; le jeton d'ingestion (`Authorization: Ingest ...`) ne donne pas accès aux API de lecture (`403`). Une requête d'ingestion sans jeton ou avec un mauvais jeton renvoie `403`.
+
+## 3. Lecture et rôles
+
+Récupérer un UUID de réfrigérateur et un UUID d'incident depuis la réponse :
 
 ```bash
-curl -i -u n1@coldchain.test:ColdChainDemo2026! \
-  -X PATCH -H 'Content-Type: application/json' \
-  -d '{"location":"Local smoke test"}' \
-  http://127.0.0.1:8000/api/v1/refrigerators/$REFRIGERATOR_ID/
-curl -i -u n3@coldchain.test:ColdChainDemo2026! \
-  -X PATCH -H 'Content-Type: application/json' \
-  -d '{"location":"Local smoke test"}' \
-  http://127.0.0.1:8000/api/v1/refrigerators/$REFRIGERATOR_ID/
+curl -s -b /tmp/cj.txt "http://127.0.0.1:8000/api/v1/refrigerators/?page_size=100"
+curl -s -b /tmp/cj.txt "http://127.0.0.1:8000/api/v1/incidents/?status=OPEN"
 ```
 
-Expected: TECH receives `403`; CEO receives `200`.
+| Vérification | Requête | Attendu |
+| --- | --- | --- |
+| TECH voit les incidents ouverts | `GET /api/v1/incidents/?status=OPEN` avec `n1` | `200` |
+| TECH ne voit pas les incidents résolus | `GET /api/v1/incidents/?status=RESOLVED` avec `n1` | `403` |
+| CEO voit les incidents résolus | même requête avec `n3` | `200` |
+| Historique mesures | `GET /api/v1/refrigerators/<uuid>/measurements/` avec n'importe quel compte connecté | `200` |
+| Agrégats graphique | `GET /api/v1/refrigerators/<uuid>/measurements/summary/?from=...&to=...` | `200` |
+| Export mesures TECH | `GET /api/v1/exports/measurements.csv` avec `n1` | `403` |
+| Export mesures CEO | même requête avec `n3` | `200` (`text/csv`) |
+| Export incidents CEO | `GET /api/v1/exports/incidents.csv` avec `n3` | `200` (`text/csv`) |
+| Admin en lecture | `GET /api/v1/incidents/?status=RESOLVED` avec `admin` | `200` |
+| Admin ne peut pas acquitter | `POST /api/v1/notifications/<uuid>/acknowledgements/` avec `admin` | `403` |
+| Données de test masquées | `GET /api/v1/incidents/` sans `include_test` | les incidents `is_test=true` sont absents |
+| Admin — données de test | ajouter `?include_test=true` | les incidents de test apparaissent |
 
-CSV exports accept a paired `from`/`to` interval or no dates for all rows. TECH/MANAGER receive `403`; CEO and the Django superuser receive `200` with CSV:
+Exports : sans dates, tout l'historique autorisé ; sinon fournir **à la fois** `from` et `to` (ISO 8601 avec fuseau). Un seul des deux renvoie `400`.
 
 ```bash
-curl -i -u n1@coldchain.test:ColdChainDemo2026! "http://127.0.0.1:8000/api/v1/exports/measurements.csv?refrigerator=$REFRIGERATOR_ID"
-curl -i -u n2@coldchain.test:ColdChainDemo2026! "http://127.0.0.1:8000/api/v1/exports/measurements.csv?refrigerator=$REFRIGERATOR_ID"
-curl -i -u n3@coldchain.test:ColdChainDemo2026! "http://127.0.0.1:8000/api/v1/exports/measurements.csv?refrigerator=$REFRIGERATOR_ID"
-curl -i -u admin@coldchain.test:ColdChainDemo2026! "http://127.0.0.1:8000/api/v1/exports/measurements.csv?refrigerator=$REFRIGERATOR_ID"
+curl -s -b /tmp/cj.txt -o /tmp/measurements.csv \
+  "http://127.0.0.1:8000/api/v1/exports/measurements.csv?refrigerator=<uuid>&from=2026-12-01T00:00:00Z&to=2026-12-31T23:59:59Z"
+head -1 /tmp/measurements.csv
+# id,refrigerator,temperature_c,humidity_percent,measured_at,received_at,is_test
 ```
 
-Audit access is superuser-only. The Django superuser receives `200`; CEO receives `403`:
+## 4. Ingestion HTTP (simulateur)
 
 ```bash
-curl -i -u n3@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/audit-events/
-curl -i -u admin@coldchain.test:ColdChainDemo2026! http://127.0.0.1:8000/api/v1/audit-events/
+curl -s -i -X POST http://127.0.0.1:8000/api/v1/ingest/measurements/ \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Ingest local-dev-ingest-token" \
+  -d '{"refrigerator_id":"<uuid-du-frigo>","external_id":"sim-1","temperature":4.5,"humidity":55,"measured_at":"2026-12-18T12:00:00Z"}'
+# 201 Created (200 au rejeu idempotent avec le même corps)
 ```
 
-## Authentication and browser development
+- Même `external_id` + même contenu → `200` (pas de doublon).
+- Même `external_id` + contenu différent → `409`.
+- Sans jeton d'ingestion ou avec un mauvais jeton → `403`.
+- Mesure hors plage (ex. `12.0`) → ouvre un incident ; mesure suivante dans la plage → le résout.
+- Réentraînement legacy : `POST /api/post` avec `Authorization: Ingest ...`, `Idempotency-Key: <clé>` et `{"refrigerator_id":"<uuid>","temp":"5.0","hum":"40.0"}` → `201`/`200`.
 
-Smoke tests use HTTP Basic authentication against localhost. A browser client signs in with the session flow instead:
+## 5. Incidents, timeline, acquittement et commentaire
 
-1. `GET /api/v1/auth/csrf/` sets the `csrftoken` cookie.
-2. `POST /api/v1/auth/login/` with `{"email","password"}` and `X-CSRFToken` from that cookie returns the user and sets the HttpOnly `sessionid` cookie.
-3. Re-read the rotated `csrftoken` cookie and send `X-CSRFToken` on every unsafe request.
-4. `POST /api/v1/auth/logout/` ends the session.
+1. Ouvrir un incident (mesure hors plage).
+2. En tant que `n1` (TECH), appeler `GET /api/v1/incidents/<uuid>/timeline/` : la notification de niveau 1 est visible. Si elle a été envoyée (Telegram ou `dispatch_incident_notifications --test-only` pour un incident de test), l'acquitter :
+   ```bash
+   curl -s -b /tmp/cj.txt -H "X-CSRFToken: $TOKEN" -X POST \
+     http://127.0.0.1:8000/api/v1/notifications/<notification-uuid>/acknowledgements/
+   ```
+   Un deuxième appel renvoie `200` avec le même acquittement.
+3. Commenter la notification acquittée :
+   ```bash
+   curl -s -b /tmp/cj.txt -H "Content-Type: application/json" -H "X-CSRFToken: $TOKEN" \
+     -X POST http://127.0.0.1:8000/api/v1/notifications/<notification-uuid>/comments/ \
+     -d '{"body":"Je vérifie le frigo."}'
+   ```
+   Sans acquittement préalable → `409`.
+4. Un autre opérateur ne peut ni acquitter ni commenter la notification d'un autre (`403`).
 
-Admin login is not a general operator login because operator accounts are not Django staff users. A Vite development proxy should forward `/api/` to Django so browser requests remain same-origin and no CORS middleware is needed; see [frontend readiness](../frontend-readiness.md#browser-authentication-and-proxy-topology). Do not put demo credentials in frontend source or deploy HTTP Basic outside localhost; use HTTPS for any non-local API connection.
+Rappel du calendrier : niveau 1 à l'ouverture puis toutes les 20 min ; niveau 2 à 1 h ; niveau 3 à 2 h. Les rappels continuent même après acquittement. La commande planifiée est :
 
-## Device ingestion smoke test
+```bash
+.venv/bin/python manage.py dispatch_incident_notifications
+```
 
-The seed command deliberately does not create a sensor secret. To test device authentication, issue a credential for one seeded sensor through Django admin or `issue_sensor_credential`, then send a measurement using the returned secret as `Authorization: Sensor <credential-id>.<secret>`. Reuse the same `external_id` for a retry; expect `201` for the first accepted sample and `200` for an identical retry. Never commit or paste the returned credential into docs or fixtures.
+## 6. MQTT
+
+Avec un broker local et `manage.py mqtt_ingest` lancé :
+
+```bash
+mosquitto_pub -h 127.0.0.1 -p 1883 \
+  -t "coldchain/v1/refrigerators/<uuid-du-frigo>/measurements" \
+  -m '{"schema_version":1,"idempotency_key":"mqtt-smoke-1","temperature":5.2,"humidity":50,"measured_at":"2026-12-18T15:00:00Z"}'
+```
+
+Une mesure valide est acceptée ; un rejeu avec la même clé est un doublon (pas de nouvelle ligne) ; un topic ou un JSON invalide est rejeté et journalisé par l'adaptateur.

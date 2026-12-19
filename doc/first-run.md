@@ -1,69 +1,43 @@
-# From a fresh clone to a running Cold Chain backend
+# Guide de démarrage local (first run)
 
-This guide is for a local development setup on Linux or macOS with a Bash-compatible terminal. It creates a new SQLite database and a local Django administrator. It does not deploy the app or connect a physical sensor.
+Pour installer et lancer Cold Chain sur une machine de développement avec SQLite. Pour l'hébergement de démonstration, voir `../deploy/README.md`.
 
-## 1. Install the tools
-
-Install Git, `curl`, and a Bash-compatible terminal. On Linux/macOS, install [mise](https://mise.jdx.dev/getting-started.html) and [uv](https://docs.astral.sh/uv/getting-started/installation/) with their official installers:
+## 1. Cloner et installer
 
 ```bash
-curl -fsSL https://mise.run | sh
-curl -LsSf https://astral.sh/uv/install.sh | sh
-```
-
-The `requirements.txt` dependencies include Django, Django REST Framework, the Telegram client, the MQTT client, and the PostgreSQL driver. A local SQLite setup does not need a separate database server. PostgreSQL is needed only for its integration tests or production; see [operations.md](operations.md#postgresql-integration-checks).
-
-## 2. Clone the repository
-
-```bash
-git clone https://github.com/iliassai/coldchain.git
+git clone <url-backend> coldchain
 cd coldchain
-git switch feat/cold-chain-backend-v1
-```
 
-If the implementation branch has since been merged and removed, stay on the repository's default branch instead. Check `git status` before editing; keep local settings, databases, and device credentials out of commits.
-
-Install the pinned Python version and dependencies. Recommended, using mise and uv:
-
-```bash
+# Option mise + uv (recommandée, cf. mise.toml)
 mise install
 mise exec -- uv pip install -r requirements.txt
-source .venv/bin/activate
-```
 
-Or use an existing compatible Python with the standard library virtual environment:
-
-```bash
+# Ou option venv + pip
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r requirements.txt
 ```
 
-## 3. Create local settings
-
-Create the ignored `.env` file from the example:
+## 2. Configurer `.env`
 
 ```bash
 cp .env.example .env
 ```
 
-Open `.env` and fill in these local values:
+Pour le développement local, garder :
 
 ```dotenv
-DJANGO_SECRET_KEY=replace-with-a-random-secret
+DJANGO_DEBUG=true
+COLDCHAIN_ALLOW_DEMO_SEED=true
 DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1
-DJANGO_DB_NAME=db-v2.sqlite3
+DJANGO_CSRF_TRUSTED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+INGEST_TOKEN=local-dev-ingest-token
+MQTT_BROKER_HOST=127.0.0.1
+MQTT_BROKER_PORT=1883
+MQTT_ALLOW_ANONYMOUS=true
 ```
 
-Generate a secret with:
-
-```bash
-python -c 'import secrets; print(secrets.token_urlsafe(50))'
-```
-
-Copy its output into `DJANGO_SECRET_KEY`. Leave the database name as `db-v2.sqlite3` for a fresh local setup. Do not point this code at the legacy `db.sqlite3` file: it has the prototype's old user schema and no automatic data migration. `.env` is ignored by Git; never commit it or paste its values into issues or chat.
-
-For these commands, load `.env` into the current Bash shell:
+Charger les variables dans le shell courant :
 
 ```bash
 set -a
@@ -71,150 +45,94 @@ source .env
 set +a
 ```
 
-Repeat those three lines in a new terminal before running Django commands that need the environment.
-
-## 4. Create the database and administrator account
+## 3. Base et données de démonstration
 
 ```bash
-python manage.py migrate
-python manage.py createsuperuser
+.venv/bin/python manage.py migrate
+.venv/bin/python manage.py seed_demo_data
 ```
 
-Enter an email address and a strong local password when prompted. This account is for Django administration. Operators sign in through the API session flow described in step 5; ordinary operator accounts do not need Django staff access.
+Le seed est idempotent, réservé à SQLite et nécessite `DJANGO_DEBUG=true` + `COLDCHAIN_ALLOW_DEMO_SEED=true`. Il crée :
 
-## 5. Start the server and check it
+| Email | Rôle | Mot de passe |
+| --- | --- | --- |
+| `admin@coldchain.test` | ADMIN (superuser) | `ColdChainDemo2026!` |
+| `n1@coldchain.test` | TECH | `ColdChainDemo2026!` |
+| `n2@coldchain.test` | MANAGER | `ColdChainDemo2026!` |
+| `n3@coldchain.test` | CEO | `ColdChainDemo2026!` |
+
+Ainsi que 3 réfrigérateurs, une plage globale 2–8 °C, des mesures et un incident ouvert.
+
+## 4. Lancer Django
 
 ```bash
-python manage.py check
-python manage.py runserver 127.0.0.1:8000
+.venv/bin/python manage.py runserver 127.0.0.1:8000
 ```
 
-In another terminal, load `.env` again, then check liveness and database readiness:
+- API : `http://127.0.0.1:8000/api/v1/`
+- Admin Django : `http://127.0.0.1:8000/admin/` (utiliser `admin@coldchain.test`)
+
+## 5. Frontend (dépôt séparé)
+
+Dans `../coldchain-frontend` :
 
 ```bash
-curl -i http://127.0.0.1:8000/api/v1/health/live/
-curl -i http://127.0.0.1:8000/api/v1/health/ready/
+bun install
+bun run dev
 ```
 
-Both should return HTTP `200` with `{"status":"ok"}`. Open `http://127.0.0.1:8000/admin/` and sign in with the superuser you created.
+Ouvrir `http://127.0.0.1:5173` : le proxy Vite envoie `/api/`, `/admin/` et `/static/` vers Django (`127.0.0.1:8000`). Se connecter avec un compte de démonstration.
 
-Browser clients sign in with Django sessions and CSRF. First fetch the CSRF cookie, then post the credentials with the token. Using a cookie jar:
+## 6. Tester l'ingestion HTTP (simulateur)
+
+Récupérer l'UUID d'un réfrigérateur dans l'admin (ou via l'API) puis :
 
 ```bash
-curl -c cookies.txt http://127.0.0.1:8000/api/v1/auth/csrf/
-CSRF=$(awk '$6 == "csrftoken" {print $7}' cookies.txt)
-curl -b cookies.txt -c cookies.txt -i \
-  -H 'Content-Type: application/json' -H "X-CSRFToken: $CSRF" \
-  -d '{"email":"operator@example.com","password":"local-password"}' \
-  http://127.0.0.1:8000/api/v1/auth/login/
-curl -b cookies.txt http://127.0.0.1:8000/api/v1/users/me/
+curl -s -X POST http://127.0.0.1:8000/api/v1/ingest/measurements/ \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Ingest local-dev-ingest-token" \
+  -d '{"refrigerator_id":"<uuid-du-frigo>","external_id":"sim-1","temperature":4.5,"humidity":55}'
 ```
 
-A successful login returns the user and sets the `sessionid` cookie; `users/me` then returns the same identity. Re-read `csrftoken` after login because Django rotates it, and send `X-CSRFToken` on every POST/PUT/PATCH/DELETE. `POST /api/v1/auth/logout/` ends the session. The Vite proxy and production cookie settings are documented in [frontend-readiness.md](frontend-readiness.md#browser-authentication-and-proxy-topology).
+Une mesure hors plage (par exemple `12.0`) ouvre un incident ; une mesure dans la plage le résout.
 
-## 6. Optional: load fake data and try the API
+## 7. Tester MQTT (capteur ou simulateur)
 
-Use only the new local SQLite database. In `.env`, temporarily set:
-
-```dotenv
-DJANGO_DEBUG=true
-COLDCHAIN_ALLOW_DEMO_SEED=true
-```
-
-Reload `.env`, then run:
+Installer Mosquitto (en local, anonyme accepté pour le développement) :
 
 ```bash
-python manage.py migrate
-python manage.py seed_demo_data
-```
-
-The command creates fake operators, refrigerators, sensors, and readings. It refuses to run against PostgreSQL and requires both flags above. The demo operator passwords are fixed for local smoke testing; keep this data on your own machine and never expose this server to the internet. See [smoke-test.md](api/smoke-test.md) for demo accounts, role checks, and API examples.
-
-When finished, set `DJANGO_DEBUG=false` and `COLDCHAIN_ALLOW_DEMO_SEED=false` (or remove both lines) in `.env`. The fake records remain in your local database; the flags only guard the seed command.
-
-## 7. Optional: create your own refrigerator and sensor
-
-In Django admin, create the records in this order:
-
-1. **Monitoring → Refrigerators:** enter a unique name, location, and active state.
-2. **Monitoring → Sensors:** enter a name, attach it to the refrigerator, and leave it active.
-3. **Monitoring → Threshold policies:** set minimum and maximum temperatures and an effective start time. Use a refrigerator-specific policy or create a global policy.
-
-Open the sensor record and copy its UUID from the page URL. In a terminal with `.env` loaded, issue its one-time credential:
-
-```bash
-python manage.py issue_sensor_credential PASTE-SENSOR-UUID-HERE
-```
-
-Save the complete `<credential-uuid>.<secret>` value securely. Django stores only a hash and cannot display the secret again. Issuing another credential revokes the previous one for that sensor.
-
-You can submit a local sample with `curl` (replace the credential and sensor ID):
-
-```bash
-curl -i http://127.0.0.1:8000/api/v1/ingest/measurements/ \
-  -H 'Authorization: Sensor CREDENTIAL-UUID.SECRET' \
-  -H 'Content-Type: application/json' \
-  -d '{"external_id":"local-check-001","temperature":4.5,"humidity":55}'
-```
-
-Expect `201` for a new reading. Repeating the identical request with the same `external_id` returns `200`; changing its contents while reusing that ID returns `409`. The measurement appears in Django admin under **Monitoring → Measurements**.
-
-## 8. Optional: connect the ESP8266 MQTT firmware
-
-The checked-in ESP8266 sketch publishes readings over MQTT. It needs Arduino IDE, the ESP8266 board support package, the DHT sensor library, and `PubSubClient`. You also need a private authenticated MQTT broker.
-
-A minimal local Mosquitto setup:
-
-```bash
+# Ubuntu/Debian
 sudo apt install mosquitto mosquitto-clients
-sudo mosquitto_passwd -c /etc/mosquitto/passwd coldchain-device
+# vérifier que le broker écoute sur 127.0.0.1:1883
 ```
 
-In `/etc/mosquitto/conf.d/coldchain.conf`:
-
-```conf
-listener 1883
-allow_anonymous false
-password_file /etc/mosquitto/passwd
-```
-
-Restart Mosquitto. Then start the Django adapter in its own process, with broker credentials in `.env`:
+Dans un terminal, lancer l'adaptateur Django :
 
 ```bash
-python manage.py mqtt_ingest
+set -a; source .env; set +a
+.venv/bin/python manage.py mqtt_ingest
 ```
 
-From `firmware/esp8266-dht11/`, create the ignored secrets header:
+Dans un autre terminal, publier une mesure :
 
 ```bash
-cp secrets.example.h secrets.h
+mosquitto_pub -h 127.0.0.1 -p 1883 \
+  -t "coldchain/v1/refrigerators/<uuid-du-frigo>/measurements" \
+  -m '{"schema_version":1,"idempotency_key":"mqtt-1","temperature":5.2,"humidity":50,"measured_at":"2026-12-18T15:00:00Z"}'
 ```
 
-Edit `secrets.h` and fill in:
+La mesure doit apparaître dans l'admin (**Monitoring → Measurements**) et dans le frontend.
 
-- `WIFI_SSID` and `WIFI_PASSWORD`: the 2.4 GHz Wi-Fi credentials.
-- `MQTT_HOST` / `MQTT_PORT`: the broker computer's LAN IP and port.
-- `MQTT_USERNAME` / `MQTT_PASSWORD`: the broker account.
-- `SENSOR_UUID`: the Sensor UUID from Django admin.
+## 8. Firmware ESP8266
 
-Upload the sketch, open Serial Monitor at 115200 baud, and verify that it reports `MQTT publish: sent` and `Reading accepted`. The reading then appears in Django admin under **Monitoring → Measurements**. Keep the broker private and on a trusted network; do not expose port 1883 to the internet. Full broker, wiring, and troubleshooting steps are in [sensor-onboarding.md](sensor-onboarding.md). See [security-policy.md](security-policy.md) for the trust model; do not use the anonymous public broker settings from the teaching TP.
+Voir `../firmware/esp8266-dht11/README.md`. Copier `secrets.example.h` vers `secrets.h`, y mettre le Wi-Fi, l'hôte/port MQTT, le compte broker et l'UUID du réfrigérateur, puis flasher la carte.
 
-## 9. Run the test suite
-
-With `.env` loaded and the local dependencies installed:
+## 9. Vérifications
 
 ```bash
-python manage.py test
+.venv/bin/python manage.py check
+.venv/bin/python manage.py makemigrations --check --dry-run
+.venv/bin/python manage.py test
 ```
 
-This uses a temporary test database and does not modify your local demo records. SQLite skips the PostgreSQL-specific locking tests. To run those checks, use a disposable PostgreSQL database as described in [operations.md](operations.md#postgresql-integration-checks).
-
-## What to keep local
-
-These files are intentionally not committed:
-
-- `.env`: Django secret key and optional service credentials.
-- `db-v2.sqlite3`: local application data.
-- `firmware/esp8266-dht11/secrets.h`: Wi-Fi and MQTT broker credentials.
-
-Before sharing logs or screenshots, remove passwords, sensor secrets, Wi-Fi details, Telegram tokens, and private host addresses.
+Le détail des rôles et des appels API est dans `api/smoke-test.md` et `api/openapi.yaml`.

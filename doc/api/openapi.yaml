@@ -1,733 +1,659 @@
-openapi: 3.1.0
+openapi: 3.0.3
 info:
-  title: Cold Chain Monitoring API
+  title: Cold Chain API
   version: 1.0.0
-  description: >-
-    Contract for the implemented Django REST endpoints. Human routes accept
-    Django session authentication or HTTP Basic authentication. Browser clients
-    sign in through /api/v1/auth/login/ and send the CSRF token on unsafe methods.
-    Sensor ingestion uses a separate sensor credential.
+  description: |
+    Contrat de l'API V1 de Cold Chain (Django + DRF).
+
+    - Un réfrigérateur est l'unité de mesure : il n'y a ni capteur ni credential capteur.
+    - Le capteur publie en MQTT sur `coldchain/v1/refrigerators/<refrigerator-uuid>/measurements`
+      vers un broker privé authentifié ; l'adaptateur Django (`manage.py mqtt_ingest`) appelle
+      le même service d'ingestion que l'endpoint HTTP.
+    - L'ingestion HTTP (simulateur / compatibilité) utilise `Authorization: Ingest <INGEST_TOKEN>`.
+    - Les comptes, rôles, réfrigérateurs, politiques de seuil et le journal d'audit sont gérés
+      dans l'administration Django (`/admin/`).
+    - Le navigateur utilise une session Django + CSRF (même origine via reverse proxy).
 servers:
   - url: http://127.0.0.1:8000
-    description: Local development only
+    description: Développement local
+  - url: https://coldchain.example.test
+    description: Déploiement de démonstration (remplacer par le domaine réel)
 tags:
-  - name: Identity
-  - name: Monitoring
+  - name: Health
+  - name: Auth
+  - name: Ingestion
+  - name: Refrigerators
   - name: Incidents
-  - name: Management
+  - name: Notifications
   - name: Exports
-  - name: Audit
-  - name: Device ingestion
+  - name: Legacy
 paths:
   /api/v1/health/live/:
     get:
-      tags: [Monitoring]
-      summary: Check that the web process is running
+      tags: [Health]
+      summary: Vivacité du processus Django
+      security: []
       responses:
         '200':
-          description: Process is alive
+          description: Processus vivant
           content:
             application/json:
-              schema: {type: object, properties: {status: {type: string, enum: [ok]}}, required: [status]}
+              schema: { $ref: '#/components/schemas/Health' }
   /api/v1/health/ready/:
     get:
-      tags: [Monitoring]
-      summary: Check database readiness
-      description: Checks the configured database connection without returning dependency details.
+      tags: [Health]
+      summary: Disponibilité (vérifie la base SQLite)
+      security: []
       responses:
         '200':
-          description: Database is available
+          description: Base disponible
           content:
             application/json:
-              schema: {type: object, properties: {status: {type: string, enum: [ok]}}, required: [status]}
+              schema: { $ref: '#/components/schemas/Health' }
         '503':
-          description: Database is unavailable
+          description: Base indisponible
           content:
             application/json:
-              schema: {type: object, properties: {status: {type: string, enum: [unavailable]}}, required: [status]}
+              schema: { $ref: '#/components/schemas/Health' }
   /api/v1/auth/csrf/:
     get:
-      tags: [Identity]
-      summary: Issue the CSRF cookie and token used by the browser login flow
+      tags: [Auth]
+      summary: Obtenir le cookie et le jeton CSRF
+      security: []
       responses:
         '200':
-          description: CSRF cookie set; the same value is returned in the body
+          description: Jeton CSRF
           content:
             application/json:
-              schema: {type: object, required: [csrfToken], properties: {csrfToken: {type: string}}}
+              schema:
+                type: object
+                properties:
+                  csrfToken: { type: string }
   /api/v1/auth/login/:
     post:
-      tags: [Identity]
-      summary: Sign in an operator and start a Django session
-      description: >-
-        Requires the CSRF cookie/token from /api/v1/auth/csrf/ in the
-        X-CSRFToken header. Invalid or inactive accounts receive the same 401.
+      tags: [Auth]
+      summary: Connexion par session Django (cookie + en-tête X-CSRFToken)
+      security: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/LoginInput'}
-            example: {email: n3@coldchain.test, password: local-demo-password}
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email }
+                password: { type: string, format: password }
       responses:
         '200':
-          description: Signed in; session cookie set
+          description: Session ouverte, retourne l'utilisateur courant
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/User'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {description: Missing or invalid CSRF token}
+              schema: { $ref: '#/components/schemas/User' }
+        '401':
+          description: Identifiants invalides ou compte inactif
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: Jeton CSRF manquant ou invalide
   /api/v1/auth/logout/:
     post:
-      tags: [Identity]
-      summary: End the current browser session
-      security: [{sessionCookie: []}]
+      tags: [Auth]
+      summary: Fermer la session courante (session + CSRF requis)
       responses:
-        '204': {description: Session ended}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {description: Missing or invalid CSRF token}
+        '204': { description: Session fermée }
   /api/v1/users/me/:
     get:
-      tags: [Identity]
-      summary: Return the authenticated human user's identity and role
-      security: [{basicAuth: []}, {sessionCookie: []}]
+      tags: [Auth]
+      summary: Identité et rôle du compte connecté
       responses:
         '200':
-          description: Current user
+          description: Utilisateur courant
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/User'}
-              example: {id: 12, email: n3@coldchain.test, full_name: Demo Direction, role: CEO, is_active: true}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {$ref: '#/components/responses/Forbidden'}
+              schema: { $ref: '#/components/schemas/User' }
+        '401': { description: Non authentifié }
   /api/v1/ingest/measurements/:
     post:
-      tags: [Device ingestion]
-      summary: Submit an idempotent sensor measurement
-      description: The authenticated credential determines the sensor. Reuse external_id for retries.
-      security: [{sensorAuth: []}]
+      tags: [Ingestion]
+      summary: Ingérer une mesure (simulateur HTTP / compatibilité)
+      security:
+        - ingestToken: []
       requestBody:
         required: true
         content:
           application/json:
-            schema: {$ref: '#/components/schemas/MeasurementInput'}
-            example: {external_id: boot-1042, temperature: 4.7, humidity: 54, measured_at: '2026-12-11T12:00:00Z'}
+            schema: { $ref: '#/components/schemas/MeasurementIngest' }
+            example:
+              refrigerator_id: 8f1c2a10-1111-4222-8333-444455556666
+              external_id: sim-1042
+              temperature: 4.7
+              humidity: 54.0
+              measured_at: '2026-12-18T12:00:00Z'
       responses:
         '201':
-          description: New measurement accepted
+          description: Mesure créée
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Measurement'}
-              example: {id: 99999999-8888-4777-8666-555544443333, sensor: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee, threshold_policy: 11111111-2222-4333-8444-555566667777, external_id: boot-1042, temperature: '4.70', humidity: '54.00', measured_at: '2026-12-11T12:00:00Z', received_at: '2026-12-11T12:00:03Z'}
-        '200': {description: Recognized idempotent retry; same response shape as 201}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '409': {description: Idempotency key reused with different data, or no effective threshold configured}
+              schema: { $ref: '#/components/schemas/Measurement' }
+        '200':
+          description: Rejeu idempotent (même contenu, même external_id)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Measurement' }
+        '400':
+          description: Payload invalide ou mesure refusée (seuil absent, réfrigérateur inactif, horodatage futur)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403': { description: Jeton d'ingestion manquant ou invalide }
+        '409': { description: Conflit d'idempotence }
   /api/v1/refrigerators/:
     get:
-      tags: [Monitoring]
-      summary: List refrigerators and latest live readings
-      security: [{basicAuth: []}, {sessionCookie: []}]
-      parameters: [{$ref: '#/components/parameters/Page'}, {$ref: '#/components/parameters/PageSize'}]
+      tags: [Refrigerators]
+      summary: Lister les réfrigérateurs avec dernière mesure, seuil et incidents ouverts
+      parameters:
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
       responses:
         '200':
-          description: Paginated refrigerators; available to all human roles
+          description: Page de réfrigérateurs
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/RefrigeratorPage'}
-              example:
-                count: 1
-                next: null
-                previous: null
-                results:
-                  - id: 8f1c2a10-1111-4222-8333-444455556666
-                    name: Demo Vaccins
-                    location: Salle de démonstration 1
-                    is_active: true
-                    created_at: '2026-12-11T10:00:00Z'
-                    sensors: [{id: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee, name: DHT11-Demo-1, is_active: true, last_seen_at: '2026-12-11T11:40:00Z'}]
-                    threshold_policy: {id: 11111111-2222-4333-8444-555566667777, refrigerator: null, min_temperature: '2.00', max_temperature: '8.00', effective_from: '2026-12-10T00:00:00Z'}
-                    latest_reading: {temperature: '4.60', humidity: '55.00', measured_at: '2026-12-11T11:40:00Z', received_at: '2026-12-11T11:40:03Z'}
-                    open_incident_count: 0
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-    post:
-      tags: [Management]
-      summary: Create a refrigerator (Django superuser or CEO profile)
-      security: [{basicAuth: []}, {sessionCookie: []}]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/RefrigeratorInput'}
-            example: {name: Demo Cabinet, location: Salle 4, is_active: true}
-      responses:
-        '201':
-          description: Refrigerator created; returns refrigerator detail
-          content: {application/json: {schema: {$ref: '#/components/schemas/Refrigerator'}, example: {id: 8f1c2a10-1111-4222-8333-444455556666, name: Demo Cabinet, location: Salle 4, is_active: true, sensors: [], threshold_policy: null, latest_reading: null, sensor_count: 0, open_incident_count: 0}}}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '403': {$ref: '#/components/responses/Forbidden'}
+              schema:
+                $ref: '#/components/schemas/RefrigeratorPage'
   /api/v1/refrigerators/{refrigerator_id}/:
-    parameters: [{$ref: '#/components/parameters/RefrigeratorId'}]
     get:
-      tags: [Monitoring]
-      summary: Read refrigerator detail (all human roles)
-      security: [{basicAuth: []}, {sessionCookie: []}]
+      tags: [Refrigerators]
+      summary: Détail d'un réfrigérateur
+      parameters: [ { $ref: '#/components/parameters/RefrigeratorId' } ]
       responses:
         '200':
-          description: Refrigerator, sensor, threshold, and latest-reading summary
+          description: Réfrigérateur
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Refrigerator'}
-              example: {id: 8f1c2a10-1111-4222-8333-444455556666, name: Demo Vaccins, location: Salle 1, is_active: true, sensors: [], threshold_policy: null, latest_reading: null, sensor_count: 0, open_incident_count: 0}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '404': {$ref: '#/components/responses/NotFound'}
-    patch:
-      tags: [Management]
-      summary: Update refrigerator fields (Django superuser or CEO profile)
-      security: [{basicAuth: []}, {sessionCookie: []}]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/RefrigeratorInput'}
-            example: {location: Salle 5}
-      responses:
-        '200': {description: Updated refrigerator detail, content: {application/json: {schema: {$ref: '#/components/schemas/Refrigerator'}}}}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
+              schema: { $ref: '#/components/schemas/Refrigerator' }
+        '404': { description: Inconnu }
   /api/v1/refrigerators/{refrigerator_id}/measurements/:
-    parameters: [{$ref: '#/components/parameters/RefrigeratorId'}]
     get:
-      tags: [Monitoring]
-      summary: Read measurement history for any authenticated human account
-      security: [{basicAuth: []}, {sessionCookie: []}]
+      tags: [Refrigerators]
+      summary: Historique paginé des mesures (comptes authentifiés)
       parameters:
-        - {name: from, in: query, schema: {type: string, format: date-time}, description: Inclusive ISO 8601 lower bound; timezone required}
-        - {name: to, in: query, schema: {type: string, format: date-time}, description: Inclusive ISO 8601 upper bound; timezone required}
-        - {name: include_test, in: query, schema: {type: boolean, default: false}}
-        - {$ref: '#/components/parameters/Page'}
-        - {$ref: '#/components/parameters/PageSize'}
+        - { $ref: '#/components/parameters/RefrigeratorId' }
+        - { $ref: '#/components/parameters/From' }
+        - { $ref: '#/components/parameters/To' }
+        - { $ref: '#/components/parameters/IncludeTest' }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
       responses:
         '200':
-          description: Chronologically ordered paginated measurement history
+          description: Page de mesures
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/MeasurementHistoryPage'}
-              example: {count: 1, next: null, previous: null, results: [{id: 99999999-8888-4777-8666-555544443333, sensor: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee, temperature: '4.70', humidity: '54.00', measured_at: '2026-12-11T12:00:00Z', received_at: '2026-12-11T12:00:03Z', is_test: false, test_run_id: null}]}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
+              schema: { $ref: '#/components/schemas/MeasurementPage' }
+        '400': { description: Filtre invalide }
   /api/v1/refrigerators/{refrigerator_id}/measurements/summary/:
-    parameters: [{$ref: '#/components/parameters/RefrigeratorId'}]
     get:
-      tags: [Monitoring]
-      summary: Read adaptive temperature and humidity chart summaries for any authenticated human account
-      security: [{basicAuth: []}, {sessionCookie: []}]
+      tags: [Refrigerators]
+      summary: Agrégats par intervalle pour le graphique (from et to requis)
       parameters:
-        - {name: from, in: query, required: true, schema: {type: string, format: date-time}, description: Inclusive ISO 8601 lower bound; timezone required}
-        - {name: to, in: query, required: true, schema: {type: string, format: date-time}, description: Inclusive ISO 8601 upper bound; timezone required}
-        - {name: include_test, in: query, schema: {type: boolean, default: false}}
+        - { $ref: '#/components/parameters/RefrigeratorId' }
+        - { name: from, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: to, in: query, required: true, schema: { type: string, format: date-time } }
+        - { $ref: '#/components/parameters/IncludeTest' }
       responses:
         '200':
-          description: Complete non-empty time buckets with per-metric count, average, median, minimum, and maximum
+          description: Agrégats
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/MeasurementSummary'}
-              example: {count: 2, bucket_seconds: 1800, results: [{start: '2026-12-11T12:00:00Z', end: '2026-12-11T12:30:00Z', count: 2, temperature: {count: 2, average: '4.70', median: '4.70', min: '4.60', max: '4.80', first_at: '2026-12-11T12:04:00Z', last_at: '2026-12-11T12:24:00Z'}, humidity: {count: 2, average: '54.00', median: '54.00', min: '53.00', max: '55.00', first_at: '2026-12-11T12:04:00Z', last_at: '2026-12-11T12:24:00Z'}}]}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
-  /api/v1/refrigerators/{refrigerator_id}/sensors/:
-    parameters: [{$ref: '#/components/parameters/RefrigeratorId'}]
-    post:
-      tags: [Management]
-      summary: Register a sensor (Django superuser or CEO profile)
-      security: [{basicAuth: []}, {sessionCookie: []}]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/SensorInput'}
-            example: {name: DHT11-02, is_active: true}
-      responses:
-        '201':
-          description: Created sensor summary
-          content: {application/json: {schema: {$ref: '#/components/schemas/Sensor'}, example: {id: aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee, name: DHT11-02, is_active: true, last_seen_at: null}}}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
-  /api/v1/sensors/{sensor_id}/:
-    parameters: [{$ref: '#/components/parameters/SensorId'}]
-    patch:
-      tags: [Management]
-      summary: Update sensor name or active state (Django superuser or CEO profile)
-      security: [{basicAuth: []}, {sessionCookie: []}]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/SensorInput'}
-            example: {is_active: false}
-      responses:
-        '200': {description: Updated sensor summary, content: {application/json: {schema: {$ref: '#/components/schemas/Sensor'}}}}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
-  /api/v1/threshold-policies/:
-    post:
-      tags: [Management]
-      summary: Create or replace a global threshold policy (Django superuser or CEO profile)
-      security: [{basicAuth: []}, {sessionCookie: []}]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/ThresholdInput'}
-            example: {min_temperature: '2.00', max_temperature: '8.00', effective_from: '2026-12-11T12:00:00Z'}
-      responses:
-        '201': {description: Created effective-dated policy, content: {application/json: {schema: {$ref: '#/components/schemas/ThresholdPolicy'}}}}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-  /api/v1/refrigerators/{refrigerator_id}/threshold-policies/:
-    parameters: [{$ref: '#/components/parameters/RefrigeratorId'}]
-    post:
-      tags: [Management]
-      summary: Create or replace a refrigerator-specific threshold policy (Django superuser or CEO profile)
-      security: [{basicAuth: []}, {sessionCookie: []}]
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: '#/components/schemas/ThresholdInput'}
-            example: {min_temperature: '3.00', max_temperature: '7.00'}
-      responses:
-        '201': {description: Created effective-dated policy, content: {application/json: {schema: {$ref: '#/components/schemas/ThresholdPolicy'}}}}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
+              schema: { $ref: '#/components/schemas/MeasurementSummary' }
+        '400': { description: Période invalide }
   /api/v1/incidents/:
     get:
       tags: [Incidents]
-      summary: List incidents visible to the current role
-      security: [{basicAuth: []}, {sessionCookie: []}]
+      summary: Lister les incidents accessibles
       parameters:
-        - {name: status, in: query, schema: {type: string, enum: [OPEN, RESOLVED], default: OPEN}}
-        - {name: kind, in: query, schema: {type: string, enum: [TEMPERATURE_OUT_OF_RANGE, SENSOR_SILENT]}}
-        - {name: refrigerator, in: query, schema: {type: string, format: uuid}}
-        - {name: from, in: query, schema: {type: string, format: date-time}, description: Inclusive lower bound for incident start time}
-        - {name: to, in: query, schema: {type: string, format: date-time}, description: Inclusive upper bound for incident start time}
-        - {name: include_test, in: query, schema: {type: boolean, default: false}}
-        - {$ref: '#/components/parameters/Page'}
-        - {$ref: '#/components/parameters/PageSize'}
+        - { name: status, in: query, schema: { type: string, enum: [OPEN, RESOLVED], default: OPEN } }
+        - { name: kind, in: query, schema: { type: string, enum: [TEMPERATURE_OUT_OF_RANGE] } }
+        - { name: refrigerator, in: query, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/From' }
+        - { $ref: '#/components/parameters/To' }
+        - { $ref: '#/components/parameters/IncludeTest' }
+        - { name: page, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: page_size, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
       responses:
         '200':
-          description: TECH/MANAGER may see open incidents; CEO/superusers may also query resolved history
+          description: Page d'incidents
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/IncidentPage'}
-              example: {count: 0, next: null, previous: null, results: []}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '403': {$ref: '#/components/responses/Forbidden'}
+              schema: { $ref: '#/components/schemas/IncidentPage' }
+        '403':
+          description: Profil opérateur requis, ou historique réservé à ADMIN/CEO
   /api/v1/incidents/{incident_id}/:
-    parameters: [{$ref: '#/components/parameters/IncidentId'}]
     get:
       tags: [Incidents]
-      summary: Read an incident visible to the current role
-      security: [{basicAuth: []}, {sessionCookie: []}]
-      parameters: [{$ref: '#/components/parameters/IncludeTest'}]
+      summary: Détail d'un incident
+      parameters: [ { $ref: '#/components/parameters/IncidentId' }, { $ref: '#/components/parameters/IncludeTest' } ]
       responses:
-        '200': {description: Incident with trigger/resolution readings and threshold snapshot, content: {application/json: {schema: {$ref: '#/components/schemas/Incident'}}}}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
+        '200':
+          description: Incident
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Incident' }
+        '404': { description: Inconnu ou hors périmètre }
   /api/v1/incidents/{incident_id}/timeline/:
-    parameters: [{$ref: '#/components/parameters/IncidentId'}]
     get:
       tags: [Incidents]
-      summary: Read chronological incident events
-      security: [{basicAuth: []}, {sessionCookie: []}]
-      parameters: [{$ref: '#/components/parameters/IncludeTest'}]
+      summary: Timeline d'un incident (ouverture, notifications, acquittements, commentaires, résolution)
+      parameters: [ { $ref: '#/components/parameters/IncidentId' }, { $ref: '#/components/parameters/IncludeTest' } ]
       responses:
-        '200': {description: Object containing incident and events array, content: {application/json: {schema: {$ref: '#/components/schemas/IncidentTimeline'}}}}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
+        '200':
+          description: Timeline
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Timeline' }
   /api/v1/notifications/{notification_id}/acknowledgements/:
-    parameters: [{$ref: '#/components/parameters/NotificationId'}]
     post:
-      tags: [Incidents]
-      summary: Acknowledge a sent notification addressed to the caller
-      security: [{basicAuth: []}, {sessionCookie: []}]
-      parameters: [{$ref: '#/components/parameters/IncludeTest'}]
+      tags: [Notifications]
+      summary: Acquitter sa propre notification envoyée (une fois)
+      parameters: [ { $ref: '#/components/parameters/NotificationId' }, { $ref: '#/components/parameters/IncludeTest' } ]
       responses:
-        '201': {description: Acknowledgement created, content: {application/json: {schema: {$ref: '#/components/schemas/Acknowledgement'}}}}
-        '200': {description: Existing acknowledgement returned on idempotent retry, content: {application/json: {schema: {$ref: '#/components/schemas/Acknowledgement'}}}}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '409': {description: Notification not sent, expired, or no longer acknowledgeable}
+        '201':
+          description: Acquittement créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Acknowledgement' }
+        '200':
+          description: Déjà acquitté par l'utilisateur
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Acknowledgement' }
+        '409': { description: Notification non envoyée, hors fenêtre ou incident fermé }
   /api/v1/notifications/{notification_id}/comments/:
-    parameters: [{$ref: '#/components/parameters/NotificationId'}]
     post:
-      tags: [Incidents]
-      summary: Add a comment to a notification acknowledged by the caller
-      security: [{basicAuth: []}, {sessionCookie: []}]
-      parameters: [{$ref: '#/components/parameters/IncludeTest'}]
+      tags: [Notifications]
+      summary: Ajouter un commentaire à sa notification acquittée
+      parameters: [ { $ref: '#/components/parameters/NotificationId' }, { $ref: '#/components/parameters/IncludeTest' } ]
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [body], properties: {body: {type: string, maxLength: 4000}}}
-            example: {body: Temperature checked; door was closed.}
+            schema:
+              type: object
+              required: [body]
+              properties:
+                body: { type: string, minLength: 1, maxLength: 4000 }
       responses:
-        '201': {description: Comment created, content: {application/json: {schema: {$ref: '#/components/schemas/Comment'}}}}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-        '404': {$ref: '#/components/responses/NotFound'}
-        '409': {description: Caller must acknowledge the notification first}
+        '201':
+          description: Commentaire créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Comment' }
+        '409': { description: Notification non acquittée }
   /api/v1/exports/measurements.csv:
     get:
       tags: [Exports]
-      summary: Export measurement history for the Django superuser or CEO profile; omit dates to export all
-      security: [{basicAuth: []}, {sessionCookie: []}]
+      summary: Exporter les mesures en CSV (ADMIN/CEO)
       parameters:
-        - {name: refrigerator, in: query, schema: {type: string, format: uuid}}
-        - {name: sensor, in: query, schema: {type: string, format: uuid}}
-        - {name: from, in: query, schema: {type: string, format: date-time}, description: Supply together with to; omit both to export all matching rows}
-        - {name: to, in: query, schema: {type: string, format: date-time}, description: Supply together with from; omit both to export all matching rows}
-        - {$ref: '#/components/parameters/IncludeTest'}
+        - { name: refrigerator, in: query, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/ExportFrom' }
+        - { $ref: '#/components/parameters/ExportTo' }
+        - { $ref: '#/components/parameters/IncludeTest' }
       responses:
         '200':
-          description: UTF-8 CSV attachment
+          description: 'Fichier CSV (colonnes : id, refrigerator, temperature_c, humidity_percent, measured_at, received_at, is_test)'
           content:
             text/csv:
-              schema: {type: string}
-              example: |
-                measured_at,refrigerator,sensor,temperature,humidity
-                2026-12-11T12:00:00Z,Demo Vaccins,DHT11-Demo-1,4.70,54.00
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '403': {$ref: '#/components/responses/Forbidden'}
+              schema: { type: string }
+        '403': { description: Réservé à ADMIN/CEO }
   /api/v1/exports/incidents.csv:
     get:
       tags: [Exports]
-      summary: Export incident history for the Django superuser or CEO profile; omit dates to export all
-      security: [{basicAuth: []}, {sessionCookie: []}]
+      summary: Exporter les incidents en CSV (ADMIN/CEO)
       parameters:
-        - {name: refrigerator, in: query, schema: {type: string, format: uuid}}
-        - {name: status, in: query, schema: {type: string, enum: [OPEN, RESOLVED]}}
-        - {name: kind, in: query, schema: {type: string, enum: [TEMPERATURE_OUT_OF_RANGE, SENSOR_SILENT]}}
-        - {name: from, in: query, schema: {type: string, format: date-time}, description: Supply together with to; omit both to export all matching rows}
-        - {name: to, in: query, schema: {type: string, format: date-time}, description: Supply together with from; omit both to export all matching rows}
-        - {$ref: '#/components/parameters/IncludeTest'}
+        - { name: refrigerator, in: query, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [OPEN, RESOLVED] } }
+        - { name: kind, in: query, schema: { type: string, enum: [TEMPERATURE_OUT_OF_RANGE] } }
+        - { $ref: '#/components/parameters/ExportFrom' }
+        - { $ref: '#/components/parameters/ExportTo' }
+        - { $ref: '#/components/parameters/IncludeTest' }
       responses:
         '200':
-          description: UTF-8 CSV attachment
+          description: 'Fichier CSV (colonnes : id, refrigerator, kind, status, started_at, resolved_at, trigger_temperature_c, resolution_temperature_c, threshold_min_c, threshold_max_c, minimum_observed_temperature_c, maximum_observed_temperature_c, is_test)'
           content:
             text/csv:
-              schema: {type: string}
-              example: |
-                id,refrigerator,sensor,kind,status,started_at,resolved_at
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '403': {$ref: '#/components/responses/Forbidden'}
-  /api/v1/audit-events/:
-    get:
-      tags: [Audit]
-      summary: Search the append-only audit journal (ADMIN only)
-      security: [{basicAuth: []}, {sessionCookie: []}]
-      parameters:
-        - {name: action, in: query, schema: {type: string}}
-        - {name: object_type, in: query, schema: {type: string}}
-        - {name: object_id, in: query, schema: {type: string}}
-        - {name: actor, in: query, schema: {type: integer}}
-        - {name: from, in: query, schema: {type: string, format: date-time}}
-        - {name: to, in: query, schema: {type: string, format: date-time}}
-        - {$ref: '#/components/parameters/Page'}
-        - {name: page_size, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
-      responses:
-        '200': {description: Paginated audit events, content: {application/json: {schema: {$ref: '#/components/schemas/AuditEventPage'}, example: {count: 0, next: null, previous: null, results: []}}}}
-        '400': {$ref: '#/components/responses/ValidationError'}
-        '403': {$ref: '#/components/responses/Forbidden'}
+              schema: { type: string }
+        '403': { description: Réservé à ADMIN/CEO }
   /api/post:
     post:
-      deprecated: true
-      tags: [Device ingestion]
-      summary: Legacy payload adapter; writes to the V1 Measurement model
-      security: [{sensorAuth: []}]
+      tags: [Legacy]
+      summary: Adaptateur historique d'ingestion (champs temp/hum + en-tête Idempotency-Key)
+      security:
+        - ingestToken: []
       parameters:
-        - name: Idempotency-Key
-          in: header
-          required: true
-          schema: {type: string, maxLength: 128}
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, maxLength: 128 } }
       requestBody:
         required: true
         content:
           application/json:
-            schema: {type: object, required: [temp], properties: {temp: {type: number}, hum: {type: [number, 'null']}}}
-            example: {temp: 4.7, hum: 54}
+            schema:
+              type: object
+              required: [refrigerator_id, temp]
+              properties:
+                refrigerator_id: { type: string, format: uuid }
+                temp: { type: number }
+                hum: { type: number, nullable: true }
       responses:
-        '201': {description: New legacy-format measurement accepted}
-        '200': {description: Idempotent retry}
-        '401': {$ref: '#/components/responses/Unauthorized'}
-        '409': {description: Idempotency conflict or missing threshold}
+        '201':
+          description: Mesure créée (réponse legacy temp/hum/dt)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LegacyMeasurement' }
+        '200':
+          description: Rejeu idempotent
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LegacyMeasurement' }
   /api/get:
     get:
-      deprecated: true
-      summary: Legacy read of historical DHT.Dht11 rows; not the V1 monitoring API
+      tags: [Legacy]
+      summary: Lire l'ancienne table Dht11 (prototype, sans authentification)
+      security: []
       responses:
-        '200': {description: Historical legacy measurements}
+        '200':
+          description: Anciennes mesures
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items: { type: object }
 components:
   securitySchemes:
-    basicAuth: {type: http, scheme: basic, description: Development/API smoke use; use HTTPS outside localhost}
-    sessionCookie: {type: apiKey, in: cookie, name: sessionid, description: 'Created by /api/v1/auth/login/; unsafe methods require the X-CSRFToken header (token from the csrftoken cookie or /api/v1/auth/csrf/)'}
-    sensorAuth: {type: apiKey, in: header, name: Authorization, description: 'Header format: Sensor <credential-uuid>.<secret>'}
+    sessionAuth:
+      type: apiKey
+      in: cookie
+      name: sessionid
+    basicAuth:
+      type: http
+      scheme: basic
+    ingestToken:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: 'Format : Ingest <INGEST_TOKEN>'
   parameters:
-    Page: {name: page, in: query, schema: {type: integer, minimum: 1, default: 1}}
-    PageSize: {name: page_size, in: query, schema: {type: integer, minimum: 1, maximum: 100, default: 20}}
-    RefrigeratorId: {name: refrigerator_id, in: path, required: true, schema: {type: string, format: uuid}}
-    SensorId: {name: sensor_id, in: path, required: true, schema: {type: string, format: uuid}}
-    IncidentId: {name: incident_id, in: path, required: true, schema: {type: string, format: uuid}}
-    NotificationId: {name: notification_id, in: path, required: true, schema: {type: string, format: uuid}}
-    IncludeTest: {name: include_test, in: query, schema: {type: boolean, default: false}, description: Explicitly include admin-created test records}
-  responses:
-    Unauthorized:
-      description: Missing or invalid credentials
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/Error'}
-          example: {detail: Authentication credentials were not provided.}
-    Forbidden:
-      description: Authenticated caller lacks the required role or object access
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/Error'}
-          example: {detail: Your role cannot export measurement history.}
-    NotFound:
-      description: Resource does not exist or is not visible to the caller
-      content:
-        application/json:
-          schema: {$ref: '#/components/schemas/Error'}
-          example: {detail: Not found.}
-    ValidationError:
-      description: Invalid request; DRF may return field-keyed errors or detail
-      content:
-        application/json:
-          schema: {type: object}
-          example: {temperature: ['A valid number is required.']}
+    RefrigeratorId:
+      name: refrigerator_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    IncidentId:
+      name: incident_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    NotificationId:
+      name: notification_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    From:
+      name: from
+      in: query
+      schema: { type: string, format: date-time }
+    To:
+      name: to
+      in: query
+      schema: { type: string, format: date-time }
+    ExportFrom:
+      name: from
+      in: query
+      description: Avec to (ou aucun des deux) ; les deux dates sont obligatoires ensemble.
+      schema: { type: string, format: date-time }
+    ExportTo:
+      name: to
+      in: query
+      description: Avec from (ou aucun des deux) ; les deux dates sont obligatoires ensemble.
+      schema: { type: string, format: date-time }
+    IncludeTest:
+      name: include_test
+      in: query
+      description: Inclure les données de test créées dans l'admin Django.
+      schema: { type: boolean, default: false }
   schemas:
-    User:
-      type: object
-      required: [id, email, full_name, role, is_active]
-      properties:
-        id: {type: integer}
-        email: {type: string, format: email}
-        full_name: {type: string}
-        role: {type: [string, 'null'], enum: [ADMIN, TECH, MANAGER, CEO, null], description: Null when the account has no separate OperatorProfile}
-        is_active: {type: boolean}
-    LoginInput:
-      type: object
-      required: [email, password]
-      properties:
-        email: {type: string, format: email}
-        password: {type: string, format: password}
-    MeasurementInput:
-      type: object
-      required: [external_id, temperature]
-      properties:
-        external_id: {type: string, maxLength: 128}
-        temperature: {type: number, minimum: -100, maximum: 100}
-        humidity: {type: [number, 'null'], minimum: 0, maximum: 100}
-        measured_at: {type: string, format: date-time}
-    Measurement:
+    Health:
       type: object
       properties:
-        id: {type: string, format: uuid}
-        sensor: {type: string, format: uuid}
-        threshold_policy: {type: string, format: uuid}
-        external_id: {type: string}
-        temperature: {type: string, example: '4.70'}
-        humidity: {type: [string, 'null'], example: '54.00'}
-        measured_at: {type: string, format: date-time}
-        received_at: {type: string, format: date-time}
-    MeasurementHistory:
-      type: object
-      properties:
-        id: {type: string, format: uuid}
-        sensor: {type: string, format: uuid}
-        temperature: {type: string}
-        humidity: {type: [string, 'null']}
-        measured_at: {type: string, format: date-time}
-        received_at: {type: string, format: date-time}
-        is_test: {type: boolean}
-        test_run_id: {type: [string, 'null'], format: uuid}
-    ThresholdSummary:
-      type: [object, 'null']
-      properties:
-        id: {type: string, format: uuid}
-        refrigerator: {type: [string, 'null'], format: uuid}
-        min_temperature: {type: string}
-        max_temperature: {type: string}
-        effective_from: {type: string, format: date-time}
-    Sensor:
-      type: object
-      properties:
-        id: {type: string, format: uuid}
-        name: {type: string}
-        is_active: {type: boolean}
-        last_seen_at: {type: [string, 'null'], format: date-time}
-    LatestReading:
-      type: [object, 'null']
-      properties:
-        temperature: {type: string}
-        humidity: {type: [string, 'null']}
-        measured_at: {type: string, format: date-time}
-        received_at: {type: string, format: date-time}
-    Refrigerator:
-      type: object
-      properties:
-        id: {type: string, format: uuid}
-        name: {type: string}
-        location: {type: string}
-        is_active: {type: boolean}
-        created_at: {type: string, format: date-time}
-        sensors: {type: array, items: {$ref: '#/components/schemas/Sensor'}}
-        threshold_policy: {$ref: '#/components/schemas/ThresholdSummary'}
-        latest_reading: {$ref: '#/components/schemas/LatestReading'}
-        sensor_count: {type: integer}
-        open_incident_count: {type: integer}
-    RefrigeratorInput:
-      type: object
-      properties:
-        name: {type: string, maxLength: 120}
-        location: {type: string, maxLength: 255}
-        is_active: {type: boolean}
-    SensorInput:
-      type: object
-      properties:
-        name: {type: string, maxLength: 120}
-        is_active: {type: boolean}
-    ThresholdInput:
-      type: object
-      required: [min_temperature, max_temperature]
-      properties:
-        min_temperature: {type: number}
-        max_temperature: {type: number}
-        effective_from: {type: string, format: date-time}
-    ThresholdPolicy:
-      type: object
-      properties:
-        id: {type: string, format: uuid}
-        refrigerator: {type: [string, 'null'], format: uuid}
-        min_temperature: {type: string}
-        max_temperature: {type: string}
-        effective_from: {type: string, format: date-time}
-        effective_to: {type: [string, 'null'], format: date-time}
-        created_by: {type: [integer, 'null']}
-        created_at: {type: string, format: date-time}
-    Incident:
-      type: object
-      properties:
-        id: {type: string, format: uuid}
-        refrigerator: {type: object, properties: {id: {type: string, format: uuid}, name: {type: string}}}
-        sensor: {type: object, properties: {id: {type: string, format: uuid}, name: {type: string}}}
-        kind: {type: string, enum: [TEMPERATURE_OUT_OF_RANGE, SENSOR_SILENT]}
-        status: {type: string, enum: [OPEN, RESOLVED]}
-        is_test: {type: boolean}
-        started_at: {type: string, format: date-time}
-        resolved_at: {type: [string, 'null'], format: date-time}
-        trigger_measurement: {type: [object, 'null']}
-        resolution_measurement: {type: [object, 'null']}
-        threshold_policy: {type: [object, 'null']}
-        minimum_temperature: {type: [string, 'null'], description: Minimum out-of-range temperature observed during a temperature incident}
-        maximum_temperature: {type: [string, 'null'], description: Maximum out-of-range temperature observed during a temperature incident}
+        status: { type: string, example: ok }
     Error:
       type: object
       properties:
-        detail: {type: string}
-    MeasurementHistoryPage:
+        detail: { type: string }
+    User:
       type: object
       properties:
-        count: {type: integer}
-        next: {type: [string, 'null'], format: uri}
-        previous: {type: [string, 'null'], format: uri}
-        results: {type: array, items: {$ref: '#/components/schemas/MeasurementHistory'}}
+        id: { type: integer }
+        email: { type: string, format: email }
+        full_name: { type: string }
+        role: { type: string, nullable: true, enum: [ADMIN, TECH, MANAGER, CEO] }
+        is_active: { type: boolean }
+    MeasurementIngest:
+      type: object
+      required: [refrigerator_id, external_id, temperature]
+      properties:
+        refrigerator_id: { type: string, format: uuid }
+        external_id: { type: string, maxLength: 128 }
+        temperature: { type: number, minimum: -100, maximum: 100 }
+        humidity: { type: number, minimum: 0, maximum: 100, nullable: true }
+        measured_at: { type: string, format: date-time }
+    Measurement:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        refrigerator: { type: string, format: uuid }
+        threshold_policy: { type: string, format: uuid }
+        external_id: { type: string }
+        temperature: { type: string, example: '4.70' }
+        humidity: { type: string, nullable: true, example: '54.00' }
+        measured_at: { type: string, format: date-time }
+        received_at: { type: string, format: date-time }
+    MeasurementHistoryItem:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        refrigerator: { type: string, format: uuid }
+        temperature: { type: string }
+        humidity: { type: string, nullable: true }
+        measured_at: { type: string, format: date-time }
+        received_at: { type: string, format: date-time }
+        is_test: { type: boolean }
+        test_run_id: { type: string, format: uuid, nullable: true }
+    MeasurementPage:
+      type: object
+      properties:
+        count: { type: integer }
+        next: { type: string, nullable: true }
+        previous: { type: string, nullable: true }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/MeasurementHistoryItem' }
+    MeasurementStats:
+      type: object
+      properties:
+        count: { type: integer }
+        average: { type: string }
+        median: { type: string }
+        min: { type: string }
+        max: { type: string }
+        first_at: { type: string, format: date-time }
+        last_at: { type: string, format: date-time }
+    MeasurementBucket:
+      type: object
+      properties:
+        start: { type: string, format: date-time }
+        end: { type: string, format: date-time }
+        count: { type: integer }
+        temperature: { $ref: '#/components/schemas/MeasurementStats' }
+        humidity:
+          allOf: [ { $ref: '#/components/schemas/MeasurementStats' } ]
+          nullable: true
     MeasurementSummary:
       type: object
       properties:
-        count: {type: integer}
-        bucket_seconds: {type: integer}
+        count: { type: integer }
+        bucket_seconds: { type: integer }
         results:
           type: array
-          items:
-            type: object
-            properties:
-              start: {type: string, format: date-time}
-              end: {type: string, format: date-time}
-              count: {type: integer}
-              temperature: {$ref: '#/components/schemas/MeasurementStatistics'}
-              humidity: {anyOf: [{$ref: '#/components/schemas/MeasurementStatistics'}, {type: 'null'}]}
-    MeasurementStatistics:
+          items: { $ref: '#/components/schemas/MeasurementBucket' }
+    LatestReading:
       type: object
       properties:
-        count: {type: integer}
-        average: {type: string}
-        median: {type: string}
-        min: {type: string}
-        max: {type: string}
-        first_at: {type: string, format: date-time}
-        last_at: {type: string, format: date-time}
-    Acknowledgement:
+        temperature: { type: string }
+        humidity: { type: string, nullable: true }
+        measured_at: { type: string, format: date-time }
+        received_at: { type: string, format: date-time }
+    ThresholdSummary:
       type: object
       properties:
-        id: {type: string, format: uuid}
-        user: {$ref: '#/components/schemas/IncidentUser'}
-        acknowledged_at: {type: string, format: date-time}
-    IncidentUser:
+        id: { type: string, format: uuid }
+        refrigerator: { type: string, format: uuid, nullable: true }
+        min_temperature: { type: string }
+        max_temperature: { type: string }
+        effective_from: { type: string, format: date-time }
+    Refrigerator:
       type: object
       properties:
-        id: {type: integer}
-        email: {type: string, format: email}
-        full_name: {type: string}
-    Comment:
-      type: object
-      properties:
-        id: {type: string, format: uuid}
-        author: {$ref: '#/components/schemas/IncidentUser'}
-        body: {type: string}
-        created_at: {type: string, format: date-time}
-    IncidentTimeline:
-      type: object
-      properties:
-        incident: {$ref: '#/components/schemas/Incident'}
-        events: {type: array, items: {type: object, required: [type, occurred_at, data], properties: {type: {type: string}, occurred_at: {type: string, format: date-time}, data: {type: object}}}}
-    AuditEventPage:
-      type: object
-      properties:
-        count: {type: integer}
-        next: {type: [string, 'null'], format: uri}
-        previous: {type: [string, 'null'], format: uri}
-        results:
-          type: array
-          items:
-            type: object
-            properties:
-              id: {type: string, format: uuid}
-              actor: {type: [integer, 'null']}
-              actor_label: {type: string}
-              action: {type: string}
-              object_type: {type: string}
-              object_id: {type: string}
-              occurred_at: {type: string, format: date-time}
-              metadata: {type: object}
+        id: { type: string, format: uuid }
+        name: { type: string }
+        location: { type: string }
+        is_active: { type: boolean }
+        created_at: { type: string, format: date-time }
+        threshold_policy:
+          allOf: [ { $ref: '#/components/schemas/ThresholdSummary' } ]
+          nullable: true
+        latest_reading:
+          allOf: [ { $ref: '#/components/schemas/LatestReading' } ]
+          nullable: true
+        open_incident_count: { type: integer }
     RefrigeratorPage:
       type: object
       properties:
-        count: {type: integer}
-        next: {type: [string, 'null'], format: uri}
-        previous: {type: [string, 'null'], format: uri}
-        results: {type: array, items: {$ref: '#/components/schemas/Refrigerator'}}
+        count: { type: integer }
+        next: { type: string, nullable: true }
+        previous: { type: string, nullable: true }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/Refrigerator' }
+    IncidentMeasurement:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        refrigerator: { type: string, format: uuid }
+        temperature: { type: string }
+        humidity: { type: string, nullable: true }
+        measured_at: { type: string, format: date-time }
+    Incident:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        refrigerator:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+        kind: { type: string, enum: [TEMPERATURE_OUT_OF_RANGE] }
+        status: { type: string, enum: [OPEN, RESOLVED] }
+        is_test: { type: boolean }
+        started_at: { type: string, format: date-time }
+        resolved_at: { type: string, format: date-time, nullable: true }
+        trigger_measurement:
+          allOf: [ { $ref: '#/components/schemas/IncidentMeasurement' } ]
+          nullable: true
+        resolution_measurement:
+          allOf: [ { $ref: '#/components/schemas/IncidentMeasurement' } ]
+          nullable: true
+        threshold_policy:
+          type: object
+          nullable: true
+          properties:
+            id: { type: string, format: uuid }
+            min_temperature: { type: string }
+            max_temperature: { type: string }
+        minimum_temperature: { type: string, nullable: true }
+        maximum_temperature: { type: string, nullable: true }
     IncidentPage:
       type: object
       properties:
-        count: {type: integer}
-        next: {type: [string, 'null'], format: uri}
-        previous: {type: [string, 'null'], format: uri}
-        results: {type: array, items: {$ref: '#/components/schemas/Incident'}}
+        count: { type: integer }
+        next: { type: string, nullable: true }
+        previous: { type: string, nullable: true }
+        results:
+          type: array
+          items: { $ref: '#/components/schemas/Incident' }
+    Actor:
+      type: object
+      properties:
+        id: { type: integer }
+        full_name: { type: string }
+        role: { type: string, enum: [TECH, MANAGER, CEO] }
+    Acknowledgement:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        user: { $ref: '#/components/schemas/Actor' }
+        acknowledged_at: { type: string, format: date-time }
+    Comment:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        author: { $ref: '#/components/schemas/Actor' }
+        body: { type: string }
+        created_at: { type: string, format: date-time }
+    Notification:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        recipient: { $ref: '#/components/schemas/Actor' }
+        is_test: { type: boolean }
+        channel: { type: string }
+        trigger_type: { type: string }
+        measurement:
+          allOf: [ { $ref: '#/components/schemas/IncidentMeasurement' } ]
+          nullable: true
+        escalation_level: { type: integer, enum: [1, 2, 3] }
+        scheduled_for: { type: string, format: date-time }
+        acknowledgement_deadline: { type: string, format: date-time, nullable: true }
+        delivery_status: { type: string }
+        acknowledgement_status: { type: string }
+        sent_at: { type: string, format: date-time, nullable: true }
+        missed_at: { type: string, format: date-time, nullable: true }
+        acknowledgements:
+          type: array
+          items: { $ref: '#/components/schemas/Acknowledgement' }
+        comments:
+          type: array
+          items: { $ref: '#/components/schemas/Comment' }
+    TimelineEvent:
+      type: object
+      properties:
+        type: { type: string, enum: [opened, notification, acknowledged, commented, missed, resolved] }
+        occurred_at: { type: string, format: date-time }
+        data: { type: object, additionalProperties: true }
+    Timeline:
+      type: object
+      properties:
+        incident: { $ref: '#/components/schemas/Incident' }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/TimelineEvent' }
+    LegacyMeasurement:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        temp: { type: string }
+        hum: { type: string, nullable: true }
+        dt: { type: string, format: date-time }

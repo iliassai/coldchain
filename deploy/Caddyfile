@@ -1,0 +1,22 @@
+{
+	# Remplacer par l'adresse qui recevra les alertes de certificat Let's Encrypt.
+	email admin@example.com
+}
+
+# Remplacer coldchain.example.com par le domaine réel (DNS A -> IP du VPS).
+coldchain.example.com {
+	encode zstd gzip
+
+	# API Django, administration et fichiers statiques de l'admin (WhiteNoise).
+	@backend path /api/* /admin /admin/* /static/*
+	handle @backend {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# Frontend React compilé (SPA) servi à la racine du domaine.
+	handle {
+		root * /opt/coldchain/frontend/dist
+		try_files {path} /index.html
+		file_server
+	}
+}

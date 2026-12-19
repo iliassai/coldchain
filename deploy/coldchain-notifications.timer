@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Cold Chain incident notifications every minute
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=1s
+Unit=coldchain-notifications.service
+
+[Install]
+WantedBy=timers.target
