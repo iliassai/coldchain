@@ -212,12 +212,12 @@ openssl rand -hex 16
 
 ### Câblage (NodeMCU / Wemos D1 mini)
 
-Le code utilise `#define DHTPIN 2`, c'est-à-dire **GPIO2**, qui correspond à la broche **D4** sur NodeMCU / Wemos D1 mini :
+Le firmware utilise par défaut `DHT_PIN 4`, c'est-à-dire **GPIO4**, qui correspond à la broche **D2** sur NodeMCU / Wemos D1 mini (câblage vérifié sur le montage réel) :
 
 | DHT11 | ESP8266 |
 | --- | --- |
 | VCC / + | 3V3 (ou 3,3 V selon module) |
-| DATA / OUT | **D4 (GPIO2)** |
+| DATA / OUT | **D2 (GPIO4)** |
 | GND / - | GND |
 
 Si ton DHT11 est nu (4 broches), ajouter une résistance de tirage de **10 kΩ** entre VCC et DATA. Éviter les câbles trop longs et la condensation si le capteur va dans un frigo.
@@ -225,12 +225,12 @@ Si ton DHT11 est nu (4 broches), ajouter une résistance de tirage de **10 kΩ**
 Le firmware peut être reconfiguré sans toucher au `.ino` via `secrets.h` :
 
 ```cpp
-#define DHT_PIN 2       // 2 = D4/GPIO2 (défaut), 4 = D2, 5 = D1, 14 = D5, 12 = D6, 13 = D7
+#define DHT_PIN 4       // 4 = D2/GPIO4 (défaut), 2 = D4, 5 = D1, 14 = D5, 12 = D6, 13 = D7
 #define DHT_TYPE DHT11  // DHT22 si le module est un DHT22/AM2302
 #define DHT_DEBUG 0     // 1 = test capteur seul, sans Wi-Fi/MQTT
 ```
 
-Au démarrage, le moniteur série affiche `DHT sensor: DHT11 on GPIO2` puis soit `DHT ok at boot: 22.0 C, 48.0 %RH`, soit `DHT read failed at boot; ...` avec un rappel du câblage. En cas d'échec, le firmware retente toutes les **2 secondes** (il n'inonde plus le moniteur).
+Au démarrage, le moniteur série affiche `DHT sensor: DHT11 on GPIO4` puis soit `DHT ok at boot: 22.0 C, 48.0 %RH`, soit `DHT read failed at boot; ...` avec un rappel du câblage. En cas d'échec, le firmware retente toutes les **2 secondes** mais ne journalise que la première erreur, le rappel de câblage (3e échec) puis une ligne toutes les 30 tentatives (~1 min). Les tentatives Wi-Fi et MQTT sont elles aussi silencieuses après la première ligne : seuls les changements d'état (connexion, perte, code d'erreur MQTT) sont affichés, donc le moniteur reste lisible même si le réseau ou le broker est indisponible longtemps.
 
 **Test rapide du câblage seul** : dans `secrets.h`, mettre `#define DHT_DEBUG 1`, téléverser, ouvrir le moniteur série à **115200 bauds**. Le moniteur affiche `DHT ok: ...` toutes les 2 secondes sans Wi-Fi/MQTT. Si ça marche, remettre `#define DHT_DEBUG 0` et téléverser à nouveau.
 
@@ -376,7 +376,7 @@ On utilise le **changement de plage de température** pour tester incidents et r
 | Wi-Fi ne se connecte pas | Réseau **2,4 GHz**, mot de passe correct, signal suffisant ; éviter les hotspots avec isolation client |
 | `MQTT connect failed, rc=5` | Mauvais identifiants : `MQTT_USERNAME`/`MQTT_PASSWORD` différents de `mosquitto_passwd` |
 | `MQTT connect failed, rc=-2` / timeout | `MQTT_HOST`/`MQTT_PORT` injoignable : firewall, mauvaise IP locale, broker arrêté, DNS |
-| `DHT read failed` (au boot ou pendant le test) | DATA sur **D4/GPIO2** (ou `DHT_PIN` correspondant), VCC sur **3V3** (5V pour beaucoup de modules 3 broches), GND commun, résistance **10 kΩ** VCC–DATA si capteur nu, `DHT_TYPE` = DHT11 ou DHT22 selon le capteur, fils courts. Tester avec `DHT_DEBUG 1` puis essayer une autre broche (`DHT_PIN 4` = D2, 5 = D1, 14 = D5) et/ou un autre DHT11 |
+| `DHT read failed` (au boot ou pendant le test) | DATA sur **D2/GPIO4** (ou `DHT_PIN` correspondant), VCC sur **3V3** (5V pour beaucoup de modules 3 broches), GND commun, résistance **10 kΩ** VCC–DATA si capteur nu, `DHT_TYPE` = DHT11 ou DHT22 selon le capteur, fils courts. Tester avec `DHT_DEBUG 1` puis essayer une autre broche (`DHT_PIN 2` = D4, 5 = D1, 14 = D5) et/ou un autre DHT11 |
 | Mesure arrive mais aucune notification | `TELEGRAM_BOT_TOKEN` absent, chat ID vide, timer arrêté, ou opérateur n'a pas écrit au bot |
 | Acquittement renvoie `409` | Notification pas encore envoyée (attendre le timer / lancer `dispatch_incident_notifications`), ou fenêtre de 20 min expirée |
 | Capteur OK sur le PC mais pas sur le VPS | Port 1883 fermé côté VPS/fournisseur, DNS non propagé, ou `MQTT_HOST` avec `https://` |

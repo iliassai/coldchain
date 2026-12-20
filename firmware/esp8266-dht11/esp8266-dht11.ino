@@ -4,10 +4,10 @@
 
 #include "secrets.h"
 
-// Wiring/type can be overridden from secrets.h. Defaults: DATA on D4/GPIO2.
+// Wiring/type can be overridden from secrets.h. Defaults: DATA on D2/GPIO4.
 // Useful ESP8266 pins: 4 = D2, 5 = D1, 12 = D6, 13 = D7, 14 = D5.
 #ifndef DHT_PIN
-#define DHT_PIN 2
+#define DHT_PIN 4
 #endif
 #ifndef DHT_TYPE
 #define DHT_TYPE DHT11
@@ -34,6 +34,7 @@ PubSubClient mqttClient(wifiClient);
 
 const unsigned long SAMPLE_INTERVAL_MS = 20UL * 60UL * 1000UL;
 const unsigned long WIFI_CONNECT_TIMEOUT_MS = 20000UL;
+const unsigned long WIFI_STATE_DEBOUNCE_MS = 1500UL;
 const unsigned long MQTT_RETRY_MS = 5000UL;
 const unsigned long DHT_RETRY_MS = 2000UL;
 const size_t MAX_MQTT_PAYLOAD_BYTES = 512;
@@ -42,12 +43,18 @@ unsigned long lastSampleAt = 0;
 bool hasSampled = false;
 bool wifiAttemptActive = false;
 bool wifiWasConnected = false;
+bool wifiCandidateConnected = false;
+unsigned long wifiCandidateSince = 0;
 unsigned long wifiAttemptStartedAt = 0;
 unsigned long nextMqttAttemptAt = 0;
 unsigned long nextDhtAttemptAt = 0;
 unsigned long dhtFailureCount = 0;
+bool mqttConnectLogged = false;
+int lastMqttFailureState = 0;
 String measurementTopic;
+String pendingPayload;
 unsigned long sequence = 0;
+uint32_t bootNonce = 0;
 
 String jsonEscape(const String &value) {
   String escaped;
@@ -192,27 +199,44 @@ void connectWifi() {
     return;
   }
 
+  const bool firstAttempt = !wifiAttemptActive;
   wifiAttemptActive = true;
   wifiAttemptStartedAt = now;
-  Serial.print("Wi-Fi connecting to ");
-  Serial.print(WIFI_SSID);
-  Serial.print(" (status: ");
-  Serial.print(wifiStatusName(WiFi.status()));
-  Serial.println(")");
+
+  // Log once per outage and keep timed retries silent so the serial console
+  // stays readable even if the access point is down for a long time.
+  if (firstAttempt) {
+    Serial.print("Wi-Fi connecting to ");
+    Serial.print(WIFI_SSID);
+    Serial.print(" (status: ");
+    Serial.print(wifiStatusName(WiFi.status()));
+    Serial.println(")");
+  }
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
 }
 
 void reportWifiState() {
+  const unsigned long now = millis();
   const bool connected = WiFi.status() == WL_CONNECTED;
-  if (connected && !wifiWasConnected) {
+  if (connected != wifiCandidateConnected) {
+    wifiCandidateConnected = connected;
+    wifiCandidateSince = now;
+  }
+  if (connected == wifiWasConnected || now - wifiCandidateSince < WIFI_STATE_DEBOUNCE_MS) {
+    return;
+  }
+
+  if (connected) {
     wifiAttemptActive = false;
     Serial.print("Wi-Fi connected: IP=");
     Serial.print(WiFi.localIP());
     Serial.print(" RSSI=");
     Serial.print(WiFi.RSSI());
     Serial.println(" dBm");
-  } else if (!connected && wifiWasConnected) {
+  } else {
     mqttClient.disconnect();
+    mqttConnectLogged = false;
+    lastMqttFailureState = 0;
     Serial.print("Wi-Fi lost (status: ");
     Serial.print(wifiStatusName(WiFi.status()));
     Serial.println("); waiting before reconnecting.");
@@ -226,8 +250,11 @@ void connectMqtt() {
   }
 
   String clientId = String("coldchain-") + String(ESP.getChipId(), HEX);
-  Serial.print("Connecting to MQTT broker as ");
-  Serial.println(clientId);
+  if (!mqttConnectLogged) {
+    Serial.print("Connecting to MQTT broker as ");
+    Serial.println(clientId);
+    mqttConnectLogged = true;
+  }
 
   const bool connected = mqttClient.connect(
     clientId.c_str(),
@@ -235,77 +262,99 @@ void connectMqtt() {
     MQTT_PASSWORD
   );
   if (connected) {
+    mqttConnectLogged = false;
+    lastMqttFailureState = 0;
     Serial.println("MQTT connected.");
     return;
   }
 
-  Serial.print("MQTT connect failed, rc=");
-  Serial.println(mqttClient.state());
+  const int failureState = mqttClient.state();
+  if (failureState != lastMqttFailureState) {
+    Serial.print("MQTT connect failed, rc=");
+    Serial.println(failureState);
+    lastMqttFailureState = failureState;
+  }
   nextMqttAttemptAt = millis() + MQTT_RETRY_MS;
 }
 
 bool publishMeasurement() {
-  float temperature = 0;
-  float humidity = 0;
+  if (pendingPayload.length() == 0) {
+    float temperature = 0;
+    float humidity = 0;
 
-  if (!readDht(temperature, humidity)) {
-    dhtFailureCount += 1;
-    Serial.print("DHT read failed (attempt ");
-    Serial.print(dhtFailureCount);
-    Serial.print(", ");
-    Serial.print(DHT_TYPE_NAME);
-    Serial.print(" on GPIO");
-    Serial.print(DHT_PIN);
-    Serial.println("); skipping publish.");
-    if (dhtFailureCount == 3) {
-      printDhtHelp();
+    if (!readDht(temperature, humidity)) {
+      dhtFailureCount += 1;
+      // Log the first failure, the diagnostic hint once, then only every 30
+      // attempts (~1 minute) so a disconnected sensor does not flood serial.
+      if (dhtFailureCount == 1 || dhtFailureCount == 3 || dhtFailureCount % 30 == 0) {
+        Serial.print("DHT read failed (attempt ");
+        Serial.print(dhtFailureCount);
+        Serial.print(", ");
+        Serial.print(DHT_TYPE_NAME);
+        Serial.print(" on GPIO");
+        Serial.print(DHT_PIN);
+        Serial.println("); skipping publish.");
+      }
+      if (dhtFailureCount == 3) {
+        printDhtHelp();
+      }
+      return false;
     }
-    return false;
-  }
 
-  dhtFailureCount = 0;
+    dhtFailureCount = 0;
 
-  sequence += 1;
-  const unsigned long uptimeSeconds = millis() / 1000UL;
+    sequence += 1;
+    const unsigned long uptimeSeconds = millis() / 1000UL;
 
-  // ISO measured_at is added by the backend when omitted; the idempotency key
-  // keeps retries/restarts from creating duplicate measurements.
-  String payload = "{";
-  payload += "\"schema_version\":1,";
-  payload += "\"idempotency_key\":\"esp8266-";
-  payload += String(ESP.getChipId(), HEX);
-  payload += "-";
-  payload += String(sequence);
-  payload += "-";
-  payload += String(uptimeSeconds);
-  payload += "\",";
-  payload += "\"temperature\":";
-  payload += String(temperature, 2);
-  payload += ",";
-  payload += "\"humidity\":";
-  payload += String(humidity, 2);
-  payload += "}";
+    // ISO measured_at is added by the backend when omitted. The key stays the
+    // same while this reading is retried, but a new boot gets a new nonce so
+    // pressing RST creates a fresh measurement. sequence is the number of
+    // readings since boot (1 for the immediate post-connection publish).
+    String payload = "{";
+    payload += "\"schema_version\":1,";
+    payload += "\"idempotency_key\":\"esp8266-";
+    payload += String(ESP.getChipId(), HEX);
+    payload += "-";
+    payload += String(bootNonce, HEX);
+    payload += "-";
+    payload += String(sequence);
+    payload += "-";
+    payload += String(uptimeSeconds);
+    payload += "\",";
+    payload += "\"temperature\":";
+    payload += String(temperature, 2);
+    payload += ",";
+    payload += "\"humidity\":";
+    payload += String(humidity, 2);
+    payload += "}";
 
-  if (payload.length() > MAX_MQTT_PAYLOAD_BYTES) {
-    Serial.println("Payload too large; skipping publish.");
-    return false;
+    if (payload.length() > MAX_MQTT_PAYLOAD_BYTES) {
+      Serial.println("Payload too large; skipping publish.");
+      return false;
+    }
+    pendingPayload = payload;
   }
 
   Serial.print("Publishing to ");
   Serial.print(measurementTopic);
   Serial.print(": ");
-  Serial.println(payload);
+  Serial.println(pendingPayload);
 
-  const bool published = mqttClient.publish(measurementTopic.c_str(), payload.c_str(), false);
+  const bool published = mqttClient.publish(measurementTopic.c_str(), pendingPayload.c_str(), false);
   if (!published) {
-    Serial.println("MQTT publish failed.");
+    Serial.println("MQTT publish failed; will retry the same reading.");
+    return false;
   }
-  return published;
+  pendingPayload = "";
+  return true;
 }
 
 void setup() {
   Serial.begin(115200);
   delay(200);
+  // Per-boot random nonce keeps idempotency keys distinct across resets even
+  // when the sequence and uptime happen to match a previous boot.
+  bootNonce = ESP.random();
   dht.begin();
   delay(1000);
 
