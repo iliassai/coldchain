@@ -222,6 +222,18 @@ Le code utilise `#define DHTPIN 2`, c'est-à-dire **GPIO2**, qui correspond à l
 
 Si ton DHT11 est nu (4 broches), ajouter une résistance de tirage de **10 kΩ** entre VCC et DATA. Éviter les câbles trop longs et la condensation si le capteur va dans un frigo.
 
+Le firmware peut être reconfiguré sans toucher au `.ino` via `secrets.h` :
+
+```cpp
+#define DHT_PIN 2       // 2 = D4/GPIO2 (défaut), 4 = D2, 5 = D1, 14 = D5, 12 = D6, 13 = D7
+#define DHT_TYPE DHT11  // DHT22 si le module est un DHT22/AM2302
+#define DHT_DEBUG 0     // 1 = test capteur seul, sans Wi-Fi/MQTT
+```
+
+Au démarrage, le moniteur série affiche `DHT sensor: DHT11 on GPIO2` puis soit `DHT ok at boot: 22.0 C, 48.0 %RH`, soit `DHT read failed at boot; ...` avec un rappel du câblage. En cas d'échec, le firmware retente toutes les **2 secondes** (il n'inonde plus le moniteur).
+
+**Test rapide du câblage seul** : dans `secrets.h`, mettre `#define DHT_DEBUG 1`, téléverser, ouvrir le moniteur série à **115200 bauds**. Le moniteur affiche `DHT ok: ...` toutes les 2 secondes sans Wi-Fi/MQTT. Si ça marche, remettre `#define DHT_DEBUG 0` et téléverser à nouveau.
+
 ### Arduino IDE
 
 1. Installer le support ESP8266 : **File → Preferences → Additional Boards Manager URLs** :
@@ -235,6 +247,7 @@ Si ton DHT11 est nu (4 broches), ajouter une résistance de tirage de **10 kΩ**
 5. Sélectionner le port série (sous Linux : `/dev/ttyUSB0` ou `/dev/ttyACM0`). Si accès refusé : `sudo usermod -aG dialout $USER`, puis se déconnecter/reconnecter.
 6. Cliquer sur **Téléverser** (Upload).
 7. Ouvrir le **Serial Monitor** à **115200 bauds**.
+8. Si `DHT read failed` : tester d'abord le câblage seul avec `#define DHT_DEBUG 1` dans `secrets.h` (lecture toutes les 2 s, sans Wi-Fi/MQTT).
 
 Après le flash ou un appui sur le bouton **RST/EN**, le moniteur série doit afficher quelque chose comme :
 
@@ -360,7 +373,7 @@ On utilise le **changement de plage de température** pour tester incidents et r
 | Wi-Fi ne se connecte pas | Réseau **2,4 GHz**, mot de passe correct, signal suffisant ; éviter les hotspots avec isolation client |
 | `MQTT connect failed, rc=5` | Mauvais identifiants : `MQTT_USERNAME`/`MQTT_PASSWORD` différents de `mosquitto_passwd` |
 | `MQTT connect failed, rc=-2` / timeout | `MQTT_HOST`/`MQTT_PORT` injoignable : firewall, mauvaise IP locale, broker arrêté, DNS |
-| `DHT read failed; skipping publish` | Câblage DATA sur D4/GPIO2, alimentation 3,3 V, résistance 10 kΩ, module DHT11 défectueux |
+| `DHT read failed` (au boot ou pendant le test) | DATA sur **D4/GPIO2** (ou `DHT_PIN` correspondant), VCC sur **3V3** (5V pour beaucoup de modules 3 broches), GND commun, résistance **10 kΩ** VCC–DATA si capteur nu, `DHT_TYPE` = DHT11 ou DHT22 selon le capteur, fils courts. Tester avec `DHT_DEBUG 1` puis essayer une autre broche (`DHT_PIN 4` = D2, 5 = D1, 14 = D5) et/ou un autre DHT11 |
 | Mesure arrive mais aucune notification | `TELEGRAM_BOT_TOKEN` absent, chat ID vide, timer arrêté, ou opérateur n'a pas écrit au bot |
 | Acquittement renvoie `409` | Notification pas encore envoyée (attendre le timer / lancer `dispatch_incident_notifications`), ou fenêtre de 20 min expirée |
 | Capteur OK sur le PC mais pas sur le VPS | Port 1883 fermé côté VPS/fournisseur, DNS non propagé, ou `MQTT_HOST` avec `https://` |
