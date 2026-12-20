@@ -214,6 +214,23 @@ class MqttTests(TestCase):
         self.assertEqual(res.status, "accepted")
         self.assertEqual(Measurement.objects.count(), 1)
 
+    def test_handle_message_accepts_firmware_payload_without_measured_at(self):
+        topic = f"coldchain/v1/refrigerators/{self.fridge.pk}/measurements"
+        payload = json.dumps(
+            {
+                "schema_version": 1,
+                "idempotency_key": "esp8266-test-1",
+                "temperature": 5.1,
+                "humidity": 45,
+            }
+        ).encode()
+        before = timezone.now()
+        res = handle_message(topic, payload)
+        self.assertEqual(res.status, "accepted")
+        measurement = Measurement.objects.get(pk=res.measurement_id)
+        self.assertGreaterEqual(measurement.measured_at, before)
+        self.assertLessEqual(measurement.measured_at, timezone.now())
+
     def test_handle_message_duplicate(self):
         topic = f"coldchain/v1/refrigerators/{self.fridge.pk}/measurements"
         payload = self._payload()

@@ -44,7 +44,7 @@ class MqttMeasurementIngestSerializer(serializers.Serializer):
     )
     temperature = serializers.DecimalField(max_digits=6, decimal_places=2)
     humidity = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
-    measured_at = serializers.DateTimeField()
+    measured_at = serializers.DateTimeField(required=False)
 
     def validate_schema_version(self, value):
         if value != 1:

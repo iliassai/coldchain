@@ -10,6 +10,7 @@ import uuid
 from dataclasses import dataclass
 
 from rest_framework.exceptions import ValidationError
+from django.utils import timezone
 
 from .models import Refrigerator
 from .serializers import MqttMeasurementIngestSerializer
@@ -74,10 +75,10 @@ def handle_message(topic, payload, *, topic_prefix=DEFAULT_TOPIC_PREFIX):
         return MessageResult("rejected", "invalid_payload", "Payload failed validation.")
 
     sample = serializer.validated_data
-    measured_at = sample["measured_at"]
+    measured_at = sample.get("measured_at")
     external_id = (
         sample.get("idempotency_key")
-        or f"mqtt:{refrigerator_id}:{measured_at.isoformat()}"
+        or f"mqtt:{refrigerator_id}:{(measured_at or timezone.now()).isoformat()}"
     )
 
     try:
