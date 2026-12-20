@@ -252,7 +252,10 @@ Au démarrage, le moniteur série affiche `DHT sensor: DHT11 on GPIO2` puis soit
 Après le flash ou un appui sur le bouton **RST/EN**, le moniteur série doit afficher quelque chose comme :
 
 ```text
-Connecting to Wi-Fi: NomDeTonWifi
+DHT sensor: DHT11 on GPIO4
+DHT ok at boot: 21.8 C, 53.0 %RH
+Wi-Fi connecting to NomDeTonWifi (status: idle)
+Wi-Fi connected: IP=192.168.1.42 RSSI=-55 dBm
 Connecting to MQTT broker as coldchain-...
 MQTT connected.
 Publishing to coldchain/v1/refrigerators/<uuid>/measurements: {"schema_version":1,"idempotency_key":"esp8266-...-1-...","temperature":22.00,"humidity":48.00}

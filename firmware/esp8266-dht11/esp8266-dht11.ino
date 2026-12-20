@@ -33,14 +33,16 @@ WiFiClient wifiClient;
 PubSubClient mqttClient(wifiClient);
 
 const unsigned long SAMPLE_INTERVAL_MS = 20UL * 60UL * 1000UL;
-const unsigned long WIFI_RETRY_MS = 5000UL;
+const unsigned long WIFI_CONNECT_TIMEOUT_MS = 20000UL;
 const unsigned long MQTT_RETRY_MS = 5000UL;
 const unsigned long DHT_RETRY_MS = 2000UL;
 const size_t MAX_MQTT_PAYLOAD_BYTES = 512;
 
 unsigned long lastSampleAt = 0;
 bool hasSampled = false;
-unsigned long nextWifiAttemptAt = 0;
+bool wifiAttemptActive = false;
+bool wifiWasConnected = false;
+unsigned long wifiAttemptStartedAt = 0;
 unsigned long nextMqttAttemptAt = 0;
 unsigned long nextDhtAttemptAt = 0;
 unsigned long dhtFailureCount = 0;
@@ -149,16 +151,73 @@ void printDhtSample(const char *prefix, float temperature, float humidity) {
   Serial.println(" %RH");
 }
 
+const char *wifiStatusName(int status) {
+  switch (status) {
+    case WL_IDLE_STATUS:
+      return "idle";
+    case WL_NO_SSID_AVAIL:
+      return "SSID not found";
+    case WL_SCAN_COMPLETED:
+      return "scan completed";
+    case WL_CONNECTED:
+      return "connected";
+    case WL_CONNECT_FAILED:
+      return "connect failed";
+    case WL_CONNECTION_LOST:
+      return "connection lost";
+    case WL_DISCONNECTED:
+      return "disconnected";
+    default:
+      return "unknown";
+  }
+}
+
+void configureWifi() {
+  // Avoid rewriting the credentials to flash on every WiFi.begin().
+  WiFi.persistent(false);
+  WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.setSleepMode(WIFI_NONE_SLEEP);
+}
+
 void connectWifi() {
-  if (WiFi.status() == WL_CONNECTED || millis() < nextWifiAttemptAt) {
+  if (WiFi.status() == WL_CONNECTED) {
     return;
   }
 
-  Serial.print("Connecting to Wi-Fi: ");
-  Serial.println(WIFI_SSID);
-  WiFi.mode(WIFI_STA);
+  const unsigned long now = millis();
+  // Do not restart an attempt that is still in progress: calling WiFi.begin()
+  // again aborts the association and makes the connection never complete.
+  if (wifiAttemptActive && now - wifiAttemptStartedAt < WIFI_CONNECT_TIMEOUT_MS) {
+    return;
+  }
+
+  wifiAttemptActive = true;
+  wifiAttemptStartedAt = now;
+  Serial.print("Wi-Fi connecting to ");
+  Serial.print(WIFI_SSID);
+  Serial.print(" (status: ");
+  Serial.print(wifiStatusName(WiFi.status()));
+  Serial.println(")");
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
-  nextWifiAttemptAt = millis() + WIFI_RETRY_MS;
+}
+
+void reportWifiState() {
+  const bool connected = WiFi.status() == WL_CONNECTED;
+  if (connected && !wifiWasConnected) {
+    wifiAttemptActive = false;
+    Serial.print("Wi-Fi connected: IP=");
+    Serial.print(WiFi.localIP());
+    Serial.print(" RSSI=");
+    Serial.print(WiFi.RSSI());
+    Serial.println(" dBm");
+  } else if (!connected && wifiWasConnected) {
+    mqttClient.disconnect();
+    Serial.print("Wi-Fi lost (status: ");
+    Serial.print(wifiStatusName(WiFi.status()));
+    Serial.println("); waiting before reconnecting.");
+  }
+  wifiWasConnected = connected;
 }
 
 void connectMqtt() {
@@ -292,10 +351,12 @@ void setup() {
   mqttClient.setServer(MQTT_HOST, MQTT_PORT);
   mqttClient.setBufferSize(MAX_MQTT_PAYLOAD_BYTES + 64);
 
+  configureWifi();
   connectWifi();
 }
 
 void loop() {
+  reportWifiState();
   if (WiFi.status() != WL_CONNECTED) {
     connectWifi();
   } else {
