@@ -176,32 +176,36 @@ def queue_immediate_measurement_notification_delivery(*, test_only=False):
 
 def _notification_text(notification):
     incident = notification.incident
-    prefix = "[TEST] " if incident.is_test else ""
+    prefix = "🧪 TEST · " if incident.is_test else ""
     operator_role = notification.recipient.operator_profile.get_role_display()
+    state = "RÉSOLU" if incident.status == Incident.Status.RESOLVED else "EN COURS"
+    title = "Mise à jour" if notification.trigger_type == IncidentNotification.TriggerType.MEASUREMENT else "Rappel"
     if notification.trigger_type == IncidentNotification.TriggerType.MEASUREMENT:
         measurement = notification.measurement
+    else:
+        measurement = Measurement.objects.filter(
+            refrigerator_id=incident.refrigerator_id,
+            is_test=incident.is_test,
+            test_run_id=incident.test_run_id,
+        ).order_by("-measured_at", "-received_at").first() or incident.trigger_measurement
+    if measurement is None:
+        reading_line = "Dernière mesure : indisponible"
+        threshold_line = "Seuil : indisponible"
+    else:
+        reading_line = f"Dernière mesure : {measurement.temperature} °C · {measurement.measured_at:%d/%m/%Y %H:%M UTC}"
         policy = measurement.threshold_policy
-        state = "resolved" if incident.status == Incident.Status.RESOLVED else "still open"
-        return (
-            f"{prefix}Cold Chain incident update at {incident.refrigerator.name}\n"
-            f"Reading: {measurement.temperature} °C at {measurement.measured_at.isoformat()} "
-            f"(allowed {policy.min_temperature}–{policy.max_temperature} °C)\n"
-            f"Incident is {state}. Notified role: {operator_role}\n"
-            "Open the Cold Chain app to acknowledge this notification and add a comment."
+        threshold_line = (
+            f"Seuil autorisé : {policy.min_temperature}–{policy.max_temperature} °C"
+            if policy else "Seuil : indisponible"
         )
-
-    measurement = Measurement.objects.filter(
-        refrigerator_id=incident.refrigerator_id,
-        is_test=incident.is_test,
-        test_run_id=incident.test_run_id,
-    ).order_by("-measured_at", "-received_at").first() or incident.trigger_measurement
-    policy = measurement.threshold_policy
     return (
-        f"{prefix}Cold Chain scheduled reminder at {incident.refrigerator.name}\n"
-        f"Latest reading: {measurement.temperature} °C at {measurement.measured_at.isoformat()} "
-        f"(allowed {policy.min_temperature}–{policy.max_temperature} °C)\n"
-        f"Notified role: {operator_role}\n"
-        "Open the Cold Chain app to acknowledge this notification and add a comment."
+        f"🚨 {prefix}COLD CHAIN · {title.upper()} — INCIDENT {state}\n"
+        f"📍 {incident.refrigerator.name}\n"
+        f"🌡️ {reading_line}\n"
+        f"{threshold_line}\n"
+        f"⏱️ Ouvert le : {incident.started_at:%d/%m/%Y %H:%M UTC}\n"
+        f"👤 Niveau alerté : {operator_role} · niveau {notification.escalation_level}\n\n"
+        "Ouvrez Cold Chain pour acquitter l’alerte et transmettre une consigne à l’équipe."
     )
 
 

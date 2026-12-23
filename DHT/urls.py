@@ -47,6 +47,7 @@ urlpatterns = [
     ),
     path("api/v1/exports/measurements.csv", MeasurementExportView.as_view(), name="measurement-export"),
     path("api/v1/exports/incidents.csv", IncidentExportView.as_view(), name="incident-export"),
+    path("api/v1/exports/incidents.zip", IncidentExportView.as_view(), name="incident-report-export"),
     path("api/v1/incidents/", IncidentListView.as_view(), name="incident-list"),
     path("api/v1/incidents/<uuid:incident_id>/", IncidentDetailView.as_view(), name="incident-detail"),
     path("api/v1/incidents/<uuid:incident_id>/timeline/", IncidentTimelineView.as_view(), name="incident-timeline"),
