@@ -31,7 +31,7 @@ systemctl start coldchain-web coldchain-mqtt
 | --- | --- | --- |
 | Web | `gunicorn projet.wsgi:application --bind 127.0.0.1:8000 --workers 1` | Caddy fait le reverse proxy et sert le frontend statique |
 | Adaptateur MQTT | `.venv/bin/python manage.py mqtt_ingest` | Processus long, redémarré par systemd |
-| Notifications | `.venv/bin/python manage.py dispatch_incident_notifications` | Chaque minute via cron ou timer systemd |
+| Notifications | `.venv/bin/python manage.py dispatch_incident_notifications` | Les alertes liées à une mesure sont envoyées après validation de la transaction ; cron/timer chaque minute pour les rappels, escalades et nouvelles tentatives |
 | Broker | `mosquitto` | Écoute sur 1883 avec authentification mot de passe |
 
 ## Rotation des secrets

@@ -1,4 +1,6 @@
 from datetime import timedelta
+import logging
+from functools import partial
 
 import telebot
 from django.conf import settings
@@ -19,6 +21,7 @@ LEVEL_STARTS = {
 RETRY_DELAYS = (timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=15))
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
 REMINDER_COALESCE_WINDOW = timedelta(minutes=1)
+logger = logging.getLogger("coldchain.notifications")
 
 
 class NotificationConfigurationError(Exception):
@@ -143,6 +146,32 @@ def create_measurement_notifications(
                     last_error="Superseded by a reading update at the reminder time.",
                 )
     return created_count
+
+
+def deliver_measurement_notifications_after_commit(*, test_only=False):
+    """Attempt delivery as soon as ingestion commits, leaving retries to the scheduler."""
+    try:
+        result = deliver_due_notifications(test_only=test_only)
+    except Exception:
+        logger.exception(
+            "Immediate incident notification delivery failed; the scheduler will retry it."
+        )
+        return
+
+    if result["sent"] or result["failed"] or result["cancelled"]:
+        logger.info(
+            "Immediate incident notifications: sent=%s failed=%s cancelled=%s",
+            result["sent"],
+            result["failed"],
+            result["cancelled"],
+        )
+
+
+def queue_immediate_measurement_notification_delivery(*, test_only=False):
+    """Register one post-commit delivery attempt for notifications from a reading."""
+    transaction.on_commit(
+        partial(deliver_measurement_notifications_after_commit, test_only=test_only)
+    )
 
 
 def _notification_text(notification):

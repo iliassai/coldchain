@@ -79,16 +79,15 @@ But : le PC joue le rôle du serveur (Django + Mosquitto), le capteur est sur le
 
 ### 2.1 Démarrer le backend et le frontend en local
 
-Dans un terminal, à la racine du dépôt backend :
+Lancer Mosquitto (service système) une fois, puis Django et l'adaptateur MQTT ensemble dans un seul terminal :
 
 ```bash
 cd coldchain
-# Vérifier que .env contient DJANGO_DEBUG=true, COLDCHAIN_ALLOW_DEMO_SEED=true,
-# INGEST_TOKEN=... ; le seed crée les comptes de démo et 3 frigos.
-.venv/bin/python manage.py migrate
-.venv/bin/python manage.py seed_demo_data
-.venv/bin/python manage.py runserver 127.0.0.1:8000
+sudo systemctl start mosquitto
+./scripts/dev-start.sh
 ```
+
+Le script démarre `runserver`, `mqtt_ingest` et le dispatch Telegram (vérification chaque minute), puis arrête les trois avec `Ctrl+C`. Le broker doit écouter sur l'hôte/port configurés dans `.env`; pour le capteur, il doit écouter sur l'interface Wi-Fi du PC (pas seulement `127.0.0.1`). Le frontend reste dans son terminal dédié :
 
 Dans un autre terminal, lancer le frontend :
 
@@ -100,6 +99,8 @@ bun run dev
 Comptes de démo : `admin@coldchain.test` (ADMIN), `n1@coldchain.test` (TECH), `n2@coldchain.test` (MANAGER), `n3@coldchain.test` (CEO), mot de passe `ColdChainDemo2026!`.
 Dans l'admin `http://127.0.0.1:8000/admin/`, ouvrir un réfrigérateur (par exemple `Demo Vaccins`) et copier son UUID depuis l'URL `/admin/monitoring/refrigerator/<UUID>/change/`.
 Le seed crée une plage globale `2–8 °C` : pour un DHT11 à l'air libre (~22 °C), crée une plage `0–50 °C` via **Threshold policies → Add threshold policy** pour commencer sans incident.
+
+Pour un essai propre avec le vrai ESP, n'utilise pas `seed_demo_data` : il ajoute des mesures synthétiques et un incident. Prépare une base de test sans anciennes mesures, incidents ni politiques, puis crée un réfrigérateur dont l'UUID correspond à `REFRIGERATOR_UUID` dans `firmware/esp8266-dht11/secrets.h`. Commence avec une politique globale large, par exemple `0–50 °C`, afin que la première vraie mesure ne déclenche pas d'incident.
 
 ### 2.2 Démarrer un Mosquitto privé accessible sur le Wi-Fi local
 
@@ -336,11 +337,7 @@ Sans Telegram configuré, la notification reste en échec et l'acquittement renv
    ```
 5. Copier chaque `chat_id` dans **Admin Django → Accounts → Operator profiles → (modifier le profil) → Telegram chat ID**, puis enregistrer.
 
-Sur le VPS, le timer `coldchain-notifications.timer` envoie les notifications chaque minute. En local, lancer manuellement la commande après l'ouverture de l'incident (ou la relancer toutes les minutes) :
-
-```bash
-.venv/bin/python manage.py dispatch_incident_notifications
-```
+Après l'ingestion d'une mesure qui ouvre ou met à jour un incident, Django tente d'envoyer immédiatement les notifications Telegram une fois la transaction enregistrée. Le timer VPS (ou le dispatcher lancé par `scripts/dev-start.sh`) reste actif chaque minute pour les rappels, l'escalade, les acquittements expirés et les nouvelles tentatives en cas d'échec :
 
 ---
 

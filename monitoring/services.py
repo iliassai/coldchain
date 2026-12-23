@@ -214,7 +214,10 @@ def record_measurement(
                 ).update(acknowledgement_status=IncidentNotification.AcknowledgementStatus.CANCELLED)
 
             if open_incident is not None:
-                from .notification_service import create_measurement_notifications
+                from .notification_service import (
+                    create_measurement_notifications,
+                    queue_immediate_measurement_notification_delivery,
+                )
 
                 create_measurement_notifications(
                     incident=open_incident,
@@ -223,6 +226,7 @@ def record_measurement(
                     recipient_ids=resolution_recipient_ids,
                     strict_thresholds=resolution_recipient_ids is not None,
                 )
+                queue_immediate_measurement_notification_delivery(test_only=is_test)
     except IntegrityError:
         existing = Measurement.objects.filter(
             refrigerator_id=refrigerator_id, external_id=external_id
