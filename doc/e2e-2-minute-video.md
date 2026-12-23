@@ -22,7 +22,7 @@ This recording shows the real ESP/MQTT connection, one staged out-of-range MQTT 
 | 00:52–01:17 | Open incident detail; press **Acquitter l’alerte** and send the prepared comment. Let the timeline show both actions. | “The operator acknowledges ownership and adds a note to the incident record. Both actions are attributed and time-stamped.” |
 | 01:17–01:29 | Run the **resolve** command in the backend terminal. | “After the response, an in-range reading is sent through MQTT.” |
 | 01:29–01:48 | Show the resolved status and the opened, alert, acknowledgement, comment and resolution events in the activity timeline. | “Cold Chain closes the incident from the recovery reading and keeps the full response timeline.” |
-| 01:48–02:00 | Briefly show the report/exports action, then end on the resolved incident. | “The team can print the incident report or export the linked sensor and operator evidence for review.” |
+| 01:48–02:00 | Briefly show the print-report action and the concise CSV export, then end on the resolved incident. | “The team can print the complete activity timeline or export a compact, filterable incident summary.” |
 
 ## Two commands used during the recording
 

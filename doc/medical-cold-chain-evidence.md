@@ -1,6 +1,8 @@
 # Medical cold-chain evidence: current coverage and next steps
 
-The incident export is a temperature-monitoring and operator-response record for a refrigerator. It is not a complete medical-product quality record and does not by itself demonstrate ISO or regulatory conformity.
+The incident CSV is a compact temperature-monitoring summary for a refrigerator. The printable incident report contains the operator-response timeline. Neither is a complete medical-product quality record or, by itself, evidence of ISO or regulatory conformity.
+
+The incident CSV is UTF-8 with a comma delimiter. Date/time values are ISO 8601 timestamps with an explicit timezone.
 
 ## Select the applicable framework
 
@@ -12,10 +14,9 @@ These categories can overlap. The organization’s quality lead and certificatio
 
 ## What this application can currently evidence
 
-- Refrigerator identifier and incident boundaries.
-- Incident-linked temperature readings, thresholds, measured and received timestamps, and test/live flags.
-- Notification recipients, delivery and acknowledgement states, operator acknowledgements, comments, and linked audit events.
-- A printable timeline and export checksums that help detect file changes after download.
+- A compact CSV row for each incident: refrigerator, incident type and status, opening/resolution times, trigger/resolution temperatures, allowed thresholds, observed extremes, and test/live flag.
+- A printable incident report with the notification, acknowledgement, operator comments, and resolution timeline.
+- A separate administrator audit journal for relevant system changes.
 
 ## Records that still need a controlled source
 

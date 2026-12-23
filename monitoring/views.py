@@ -7,7 +7,7 @@ from django.conf import settings
 from django.contrib.auth import authenticate, login as auth_login, logout as auth_logout
 from django.db import transaction
 from django.db.models import Q
-from django.http import HttpResponse, StreamingHttpResponse
+from django.http import StreamingHttpResponse
 from django.middleware.csrf import get_token
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_datetime
@@ -29,7 +29,6 @@ from .exports import (
     INCIDENT_HEADER,
     MEASUREMENT_HEADER,
     csv_stream,
-    incident_bundle,
     incident_rows,
     measurement_rows,
 )
@@ -708,16 +707,9 @@ class IncidentExportView(HumanOperatorAPIView):
             queryset = queryset.filter(started_at__lte=started_before)
         queryset = _guard_export_size(queryset)
 
-        if request.path.endswith(".zip"):
-            response = HttpResponse(
-                incident_bundle(queryset, filters=request.query_params.dict()),
-                content_type="application/zip",
-            )
-            response["Content-Disposition"] = f'attachment; filename="{_export_filename("incident-report").removesuffix(".csv")}.zip"'
-        else:
-            response = StreamingHttpResponse(
-                csv_stream(INCIDENT_HEADER, incident_rows(queryset)),
-                content_type="text/csv; charset=utf-8",
-            )
-            response["Content-Disposition"] = f'attachment; filename="{_export_filename("incidents")}"'
+        response = StreamingHttpResponse(
+            csv_stream(INCIDENT_HEADER, incident_rows(queryset)),
+            content_type="text/csv; charset=utf-8",
+        )
+        response["Content-Disposition"] = f'attachment; filename="{_export_filename("incidents")}"'
         return response
