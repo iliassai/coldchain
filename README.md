@@ -107,13 +107,13 @@ Contrat : [`doc/api/openapi.yaml`](doc/api/openapi.yaml). Vérifications par rô
 | GET | `/api/v1/refrigerators/<uuid>/` | Détail d'un réfrigérateur |
 | GET | `/api/v1/refrigerators/<uuid>/measurements/` | Historique paginé (`from`, `to`, `include_test`) |
 | GET | `/api/v1/refrigerators/<uuid>/measurements/summary/` | Agrégats pour le graphique (`from` et `to` requis) |
-| GET | `/api/v1/incidents/` | Incidents (`status=OPEN` par défaut, `RESOLVED` pour ADMIN/CEO) |
+| GET | `/api/v1/incidents/` | Incidents (`status=OPEN` par défaut ; `ALL` et `RESOLVED` accessibles à tous les opérateurs) |
 | GET | `/api/v1/incidents/<uuid>/` | Détail d'un incident |
 | GET | `/api/v1/incidents/<uuid>/timeline/` | Timeline (ouverture, notifications, acquittements, commentaires, résolution) |
 | POST | `/api/v1/notifications/<uuid>/acknowledgements/` | Acquitter sa propre notification envoyée |
 | POST | `/api/v1/notifications/<uuid>/comments/` | Commenter une notification acquittée |
-| GET | `/api/v1/exports/measurements.csv` | Export CSV des mesures (ADMIN/CEO) |
-| GET | `/api/v1/exports/incidents.csv` | Export CSV des incidents (ADMIN/CEO) |
+| GET | `/api/v1/exports/measurements.csv` | Export CSV des mesures (tous les opérateurs) |
+| GET | `/api/v1/exports/incidents.csv` | Export CSV des incidents (tous les opérateurs) |
 | POST | `/api/post` | Adaptateur historique (`temp`/`hum`, `Idempotency-Key`, jeton d'ingestion) |
 | GET | `/api/get` | Lit l'ancienne table `Dht11` (prototype) |
 

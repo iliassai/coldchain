@@ -214,7 +214,7 @@ paths:
       tags: [Incidents]
       summary: Lister les incidents accessibles
       parameters:
-        - { name: status, in: query, schema: { type: string, enum: [OPEN, RESOLVED], default: OPEN } }
+        - { name: status, in: query, schema: { type: string, enum: [OPEN, RESOLVED, ALL], default: OPEN } }
         - { name: kind, in: query, schema: { type: string, enum: [TEMPERATURE_OUT_OF_RANGE] } }
         - { name: refrigerator, in: query, schema: { type: string, format: uuid } }
         - { $ref: '#/components/parameters/From' }
@@ -229,7 +229,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/IncidentPage' }
         '403':
-          description: Profil opérateur requis, ou historique réservé à ADMIN/CEO
+          description: Profil opérateur requis
   /api/v1/incidents/{incident_id}/:
     get:
       tags: [Incidents]
@@ -294,7 +294,7 @@ paths:
   /api/v1/exports/measurements.csv:
     get:
       tags: [Exports]
-      summary: Exporter les mesures en CSV (ADMIN/CEO)
+      summary: Exporter les mesures en CSV (tous les opérateurs)
       parameters:
         - { name: refrigerator, in: query, schema: { type: string, format: uuid } }
         - { $ref: '#/components/parameters/ExportFrom' }
@@ -306,14 +306,14 @@ paths:
           content:
             text/csv:
               schema: { type: string }
-        '403': { description: Réservé à ADMIN/CEO }
+        '403': { description: Profil opérateur requis }
   /api/v1/exports/incidents.csv:
     get:
       tags: [Exports]
-      summary: Exporter les incidents en CSV (ADMIN/CEO)
+      summary: Exporter les incidents en CSV (tous les opérateurs)
       parameters:
         - { name: refrigerator, in: query, schema: { type: string, format: uuid } }
-        - { name: status, in: query, schema: { type: string, enum: [OPEN, RESOLVED] } }
+        - { name: status, in: query, schema: { type: string, enum: [OPEN, RESOLVED, ALL] } }
         - { name: kind, in: query, schema: { type: string, enum: [TEMPERATURE_OUT_OF_RANGE] } }
         - { $ref: '#/components/parameters/ExportFrom' }
         - { $ref: '#/components/parameters/ExportTo' }
@@ -324,7 +324,7 @@ paths:
           content:
             text/csv:
               schema: { type: string }
-        '403': { description: Réservé à ADMIN/CEO }
+        '403': { description: Profil opérateur requis }
   /api/post:
     post:
       tags: [Legacy]

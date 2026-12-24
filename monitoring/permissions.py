@@ -11,9 +11,11 @@ class IsIngestToken(BasePermission):
 
 
 class IsHumanOperator(IsAuthenticated):
-    """Authenticated human account (ingest tokens are rejected)."""
+    """Authenticated operator account (Django administrators use admin only)."""
 
     def has_permission(self, request, view):
         if isinstance(request.auth, IngestPrincipal) or isinstance(request.user, IngestPrincipal):
             return False
-        return super().has_permission(request, view)
+        if not super().has_permission(request, view) or request.user.is_superuser:
+            return False
+        return hasattr(request.user, "operator_profile")

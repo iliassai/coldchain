@@ -84,7 +84,7 @@ class HumanOperatorAPIView(APIView):
 
 
 def _may_view_history(user):
-    return user.is_superuser or user.role == "CEO"
+    return user.is_authenticated and getattr(user, "role", None) in {"TECH", "MANAGER", "CEO"}
 
 
 def _may_view_measurement_history(user):
@@ -210,13 +210,14 @@ class IncidentListView(HumanOperatorAPIView):
         if not _may_view_incidents(request.user):
             raise PermissionDenied("An operator profile is required to view incidents.")
         include_test = _include_test_data(request)
-        queryset = _accessible_incidents(request.user, include_test=include_test).order_by("-started_at")
+        queryset = _accessible_incidents(request.user, include_test=include_test).order_by("-started_at", "-pk")
         status_filter = request.query_params.get("status", Incident.Status.OPEN)
-        if status_filter not in Incident.Status.values:
-            raise ValidationError({"status": "Choose OPEN or RESOLVED."})
-        if status_filter == Incident.Status.RESOLVED and not _may_view_history(request.user):
+        if status_filter not in (*Incident.Status.values, "ALL"):
+            raise ValidationError({"status": "Choose OPEN, RESOLVED, or ALL."})
+        if status_filter in {Incident.Status.RESOLVED, "ALL"} and not _may_view_history(request.user):
             raise PermissionDenied("Your role can only view open incidents.")
-        queryset = queryset.filter(status=status_filter)
+        if status_filter != "ALL":
+            queryset = queryset.filter(status=status_filter)
 
         kind = request.query_params.get("kind")
         if kind:
@@ -493,6 +494,11 @@ class AuthLoginView(APIView):
                 {"detail": "Invalid email or password."},
                 status=status.HTTP_401_UNAUTHORIZED,
             )
+        if user.is_superuser or not hasattr(user, "operator_profile"):
+            return Response(
+                {"detail": "This account can only use Django admin."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         auth_login(request._request, user)
         return Response(UserSerializer(user).data)
 
@@ -683,21 +689,24 @@ class IncidentExportView(HumanOperatorAPIView):
 
         include_test = _include_test_data(request)
         refrigerator_id = _query_uuid(request, "refrigerator")
-        status_filter = _query_choice(request, "status", Incident.Status.values)
+        status_filter = _query_choice(request, "status", (*Incident.Status.values, "ALL"))
         kind = _query_choice(request, "kind", Incident.Kind.values)
-        started_after, started_before = _query_datetime_range(request)
+        started_after = _query_datetime(request, "from")
+        started_before = _query_datetime(request, "to")
+        if started_after and started_before and started_after > started_before:
+            raise ValidationError({"from": "Must be earlier than or equal to 'to'."})
 
         queryset = Incident.objects.select_related(
             "refrigerator",
             "trigger_measurement",
             "resolution_measurement",
             "threshold_policy",
-        ).order_by("started_at")
+        ).order_by("-started_at", "-pk")
         if not include_test:
             queryset = queryset.filter(is_test=False)
         if refrigerator_id:
             queryset = queryset.filter(refrigerator_id=refrigerator_id)
-        if status_filter:
+        if status_filter and status_filter != "ALL":
             queryset = queryset.filter(status=status_filter)
         if kind:
             queryset = queryset.filter(kind=kind)

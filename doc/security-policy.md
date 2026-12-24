@@ -14,9 +14,9 @@
 ## Accès humains
 
 - Authentification navigateur : session Django + CSRF (`/api/v1/auth/csrf/`, `/api/v1/auth/login/`, `/api/v1/auth/logout/`). Mots de passe hashés par Django.
-- Rôles : superutilisateur Django (`ADMIN`, accès `/admin/` et lecture seule sur le monitoring/l'historique/les exports) ; profils opérateurs uniques `TECH`, `MANAGER`, `CEO`.
+- Rôles : le superutilisateur Django (`ADMIN`) accède uniquement à `/admin/` ; les profils opérateurs uniques sont `TECH`, `MANAGER`, `CEO`.
 - La gestion des comptes, profils, rôles, réfrigérateurs, plages de température et le journal d'audit se fait **uniquement dans l'admin Django**, réservé au superutilisateur.
-- Les opérateurs ne peuvent acquitter ou commenter que leurs propres notifications. Les exports et l'historique résolu sont réservés à `CEO`/`ADMIN`.
+- Les trois rôles opérateurs ont les mêmes accès de lecture à la plateforme, à l'historique et aux exports. Chaque opérateur ne peut acquitter ou commenter que ses propres notifications.
 - Les actions significatives sont tracées dans `AuditEvent` (append-only, lisible dans l'admin, métadonnées sans secrets).
 
 ## Secrets
