@@ -191,7 +191,7 @@ For backend v1, one chronologically newer in-range measurement resolves the inci
 
 ### Escalation timeline
 
-- Level 1 is eligible at incident start (`t=0`), level 2 at `t=1h`, and level 3 at `t=2h` while the incident remains open.
+- Level 1 is eligible on the first out-of-range reading. Level 2 is eligible at `t=1h` or the fourth out-of-range reading, and level 3 at `t=2h` or the seventh out-of-range reading, whichever comes first.
 - Each reached level is reminded every 20 minutes while the incident remains open. Example: at `t=80m`, level 1 has sends due at 0, 20, 40, 60, 80 minutes; level 2 at 60 and 80 minutes.
 - Acknowledgement is recorded per recipient notification, but does not suppress later reminders or escalation.
 - If the incident resolves before a scheduled send, cancel/skip unsent deliveries. Already sent messages remain in the delivery history.

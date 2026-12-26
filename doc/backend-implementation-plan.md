@@ -68,7 +68,7 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 ### 3. Durable escalation and notification delivery
 
 - [x] Add per-recipient notification records and a scheduled management command.
-- [x] Implement level 1 at incident start, level 2 at 1 hour, and level 3 at 2 hours; repeat every 20 minutes while the incident is open.
+- [x] Implement level 1 at incident start, level 2 at 1 hour or out-of-range reading 4, and level 3 at 2 hours or out-of-range reading 7; use the first reached threshold and repeat every 20 minutes while the incident is open.
 - [x] Keep each notification's acknowledgement window independent and mark sent, unacknowledged records as missed at the deadline.
 - [x] Persist delivery intent before sending; retry temporary errors, cancel pending work on incident resolution, and record delivery results.
 - [x] Deliver through Telegram using a per-user chat ID configured in Django admin.

@@ -132,7 +132,7 @@ Le TP fourni a permis de valider progressivement la logique métier : détection
 |---|:---:|:---:|:---:|:---:|
 | Consulter le monitoring, les graphiques et les incidents ouverts | Oui (lecture) | Oui | Oui | Oui |
 | Accuser réception et commenter une notification | Non | Oui | Oui | Oui |
-| Recevoir les notifications d'escalade | Non | Dès t = 0 | Dès t = 1 h | Dès t = 2 h |
+| Recevoir les notifications d'escalade | Non | Dès t = 0 / 1re mesure hors plage | Dès t = 1 h ou 4e mesure hors plage | Dès t = 2 h ou 7e mesure hors plage |
 | Consulter l'historique des incidents | Oui (lecture) | Non | Non | Oui |
 | Exporter les mesures et incidents en CSV | Oui (lecture) | Non | Non | Oui |
 | Configurer l'intervalle de température | Oui | Non | Non | Oui |
@@ -200,13 +200,13 @@ Un compte Django authentifié sans profil opérateur peut consulter les réfrig�
 - Une mesure rejouée ou une mesure obsolète ne modifie pas l'état de l'incident.
 - L'accusé de réception ne clôture pas l'incident et n'interrompt pas les notifications.
 - Un administrateur ne peut pas clôturer manuellement un incident de température : la résolution exige une mesure valide du capteur. Il ne peut pas non plus accuser réception ou commenter à la place d'un opérateur. Un mode de simulation administrateur est prévu pour les tests et la démonstration.
-- Le nombre de mesures hors plage peut être calculé pour l'affichage, mais il ne remplace pas la règle temporelle d'escalade.
+- Le nombre de mesures hors plage participe à l'escalade : il peut atteindre un niveau avant son échéance temporelle.
 
 ### 6.4 F4 — Notification avec escalade
 
-- Le profil TECH est notifié dès l'ouverture de l'incident (`t = 0`).
-- Le profil MANAGER est notifié à partir de `t = 1 heure`.
-- Le profil CEO est notifié à partir de `t = 2 heures`.
+- Le profil TECH est notifié dès l'ouverture de l'incident (première mesure hors plage).
+- Le profil MANAGER est notifié à partir de `t = 1 heure` ou à la quatrième mesure hors plage, selon la première échéance atteinte.
+- Le profil CEO est notifié à partir de `t = 2 heures` ou à la septième mesure hors plage, selon la première échéance atteinte.
 - Chaque niveau atteint est rappelé toutes les 20 minutes tant que l'incident reste ouvert.
 - L'accusé de réception n'arrête ni les rappels ni l'escalade.
 - Chaque notification est enregistrée individuellement : destinataire, niveau, canal, destination, date planifiée, échéance d'acquittement, statut d'envoi, tentatives et erreur éventuelle.
@@ -221,9 +221,9 @@ Un compte Django authentifié sans profil opérateur peut consulter les réfrig�
 
 | Opérateur | Première notification | Fréquence | Exemple à t = 1 h 20 |
 |---|---|---|---|
-| Niveau 1 | t = 0 | Toutes les 20 min | 5 notifications (0, 20, 40, 60, 80 min) |
-| Niveau 2 | t = 1 h | Toutes les 20 min | 2 notifications (60, 80 min) |
-| Niveau 3 | t = 2 h | Toutes les 20 min | 0 notification |
+| Niveau 1 | ouverture / 1re mesure hors plage | Toutes les 20 min | 5 notifications (0, 20, 40, 60, 80 min) |
+| Niveau 2 | 1 h ou 4e mesure hors plage | Toutes les 20 min | 2 notifications (60, 80 min) à cadence nominale |
+| Niveau 3 | 2 h ou 7e mesure hors plage | Toutes les 20 min | 0 notification avant 2 h à cadence nominale |
 
 ### 6.5 F5 — Accusé de réception et commentaires
 
@@ -690,7 +690,7 @@ Cette section est indicative : elle permet de situer le prototype actuel par rap
 | Ingestion authentifiée et idempotente | Implémenté | `/api/v1/ingest/measurements/` et adaptateur `/api/post`. |
 | Adaptation MQTT V1 | Implémentée | Commande `mqtt_ingest` : validation de l'UUID du topic, appel du service d'ingestion partagé, aucune écriture directe dans les modèles. La configuration du broker privé et le déploiement restent à faire. |
 | Détection et résolution d'incident de température | Implémenté | Transactions atomiques, contrainte d'unicité, gestion des mesures obsolètes. |
-| Notifications et escalade Telegram | Implémenté | N1 à t=0, N2 à 1 h, N3 à 2 h, rappels toutes les 20 min. |
+| Notifications et escalade Telegram | Implémenté | N1 à l'ouverture, N2 à 1 h ou à la 4e mesure hors plage, N3 à 2 h ou à la 7e, rappels toutes les 20 min. |
 | Accusé de réception et commentaires | Implémenté | Par notification, avec auteur, date et chronologie. |
 | Journal d'incident et chronologie | Implémenté | API liste, détail et timeline. |
 | Simulation d'incident de test | Implémenté | Via l'administration Django, avec données de test isolées. |
@@ -722,10 +722,10 @@ Cette section est indicative : elle permet de situer le prototype actuel par rap
 |---|---|---|
 | Plage normale 2–8 °C | Repris | La plage reste la valeur par défaut, mais devient configurable. |
 | Détection d'un incident hors plage | Repris | Détection automatique conservée et renforcée par des transactions atomiques. |
-| Compteur d'alertes | Conservé comme indicateur | Le compteur reste un indicateur calculé ; l'escalade cible est fondée sur le temps, pas sur le nombre de mesures. |
-| Opérateur 1 si compteur > 0 | Repris dans l'esprit | Coïncide avec N1 dès t = 0 lorsque les mesures arrivent toutes les 20 min. |
-| Opérateur 2 si compteur > 3 | Repris dans l'esprit | Coïncide avec N2 à t = 1 h à cadence stricte de 20 min, mais reste une règle fondée sur le nombre de mesures. |
-| Opérateur 3 si compteur > 6 | Repris dans l'esprit | Coïncide avec N3 à t = 2 h à cadence stricte de 20 min, mais reste une règle fondée sur le nombre de mesures. |
+| Compteur d'alertes | Repris comme critère d'escalade complémentaire | Le compteur de lectures hors plage peut déclencher un niveau avant son échéance temporelle. |
+| Opérateur 1 si compteur > 0 | Repris | TECH est notifié à l'ouverture, dès la première lecture hors plage. |
+| Opérateur 2 si compteur > 3 | Repris | MANAGER est notifié à la 4e lecture hors plage ou à t = 1 h, selon la première échéance atteinte. |
+| Opérateur 3 si compteur > 6 | Repris | CEO est notifié à la 7e lecture hors plage ou à t = 2 h, selon la première échéance atteinte. |
 | Accusé de réception et commentaire | Repris et étendu | Le CDC cible les rattache à une notification, avec auteur et horodatage. |
 | Persistance des incidents | Repris et étendu | Ajout des notifications, accusés, commentaires, résolution et audit. |
 | Archive et page détail | Repris et étendu | Devient le journal des incidents avec chronologie complète. |

@@ -354,7 +354,7 @@ On utilise le **changement de plage de température** pour tester incidents et r
 4. **Reset capteur** (ou attendre 20 min) : la température ambiante (~22 °C) est hors `2–8 °C`. Vérifier :
    - **Monitoring → Incidents** : incident `TEMPERATURE_OUT_OF_RANGE` au statut `OPEN` ;
    - le frontend affiche l'incident et le badge `ALERTE` ;
-   - la timeline contient une notification pour le rôle `TECH` (et les niveaux suivants apparaissent selon le temps écoulé : niveau 2 à 1 h, niveau 3 à 2 h) ;
+   - la timeline contient une notification pour le rôle `TECH` ; les niveaux suivants apparaissent à la première échéance atteinte : niveau 2 après 1 h ou à la 4e mesure hors plage, niveau 3 après 2 h ou à la 7e mesure hors plage ;
    - avec Telegram configuré, l'opérateur `n1`/TECH reçoit le message après le passage du timer (≤ 1 minute en production).
 5. **Acquitter et commenter** : se connecter au frontend avec le compte `TECH`, ouvrir l'incident, actualiser la timeline, cocher **Acquitter** sur sa notification, puis ajouter un commentaire. Vérifier que l'acquittement et le commentaire apparaissent dans la timeline.
 6. **Résoudre** : créer une nouvelle plage globale large (`0–50 °C`), puis **reset capteur** (ou attendre 20 min). La nouvelle mesure est dans la plage : l'incident passe `RESOLVED`.

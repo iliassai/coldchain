@@ -117,7 +117,7 @@ curl -s -i -X POST http://127.0.0.1:8000/api/v1/ingest/measurements/ \
    Sans acquittement préalable → `409`.
 4. Un autre opérateur ne peut ni acquitter ni commenter la notification d'un autre (`403`).
 
-Rappel du calendrier : niveau 1 à l'ouverture puis toutes les 20 min ; niveau 2 à 1 h ; niveau 3 à 2 h. Les rappels continuent même après acquittement. La commande planifiée est :
+Rappel du calendrier : niveau 1 à l'ouverture ; niveau 2 à 1 h ou à la 4e mesure hors plage ; niveau 3 à 2 h ou à la 7e mesure hors plage (la première échéance atteinte s'applique). Les rappels continuent toutes les 20 min même après acquittement. La commande planifiée est :
 
 ```bash
 .venv/bin/python manage.py dispatch_incident_notifications

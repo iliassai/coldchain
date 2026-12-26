@@ -6,7 +6,7 @@ import telebot
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.utils import timezone
 
 from .models import Incident, IncidentNotification, Measurement
@@ -20,11 +20,38 @@ LEVEL_STARTS = {
 RETRY_DELAYS = (timedelta(minutes=1), timedelta(minutes=5), timedelta(minutes=15))
 MAX_ATTEMPTS = len(RETRY_DELAYS) + 1
 REMINDER_COALESCE_WINDOW = timedelta(minutes=1)
+READING_ESCALATION_COUNTS = {
+    IncidentNotification.Level.TECH: 1,
+    IncidentNotification.Level.MANAGER: 4,
+    IncidentNotification.Level.CEO: 7,
+}
 logger = logging.getLogger("coldchain.notifications")
 
 
 class NotificationConfigurationError(Exception):
     pass
+
+
+def _out_of_range_readings(incident):
+    return Measurement.objects.filter(
+        refrigerator_id=incident.refrigerator_id,
+        is_test=incident.is_test,
+        test_run_id=incident.test_run_id,
+        measured_at__gte=incident.started_at,
+    ).filter(
+        Q(temperature__lt=F("threshold_policy__min_temperature"))
+        | Q(temperature__gt=F("threshold_policy__max_temperature"))
+    )
+
+
+def _reading_escalation_at(incident, level):
+    reading_number = READING_ESCALATION_COUNTS[level]
+    return (
+        _out_of_range_readings(incident)
+        .order_by("measured_at", "received_at", "pk")
+        .values_list("measured_at", flat=True)[reading_number - 1:reading_number]
+        .first()
+    )
 
 
 def schedule_due_notifications(*, now=None, test_only=False):
@@ -40,6 +67,9 @@ def schedule_due_notifications(*, now=None, test_only=False):
     for incident in open_incidents.iterator():
         for level, (role, offset) in LEVEL_STARTS.items():
             first_due = incident.started_at + offset
+            reading_due = _reading_escalation_at(incident, level)
+            if reading_due is not None:
+                first_due = min(first_due, reading_due)
             if now < first_due:
                 continue
             elapsed = now - first_due
@@ -112,9 +142,16 @@ def create_measurement_notifications(
     now = now or timezone.now()
     user_model = get_user_model()
     elapsed = max(measurement.measured_at - incident.started_at, timedelta(0))
+    out_of_range_readings = _out_of_range_readings(incident).filter(
+        measured_at__lte=measurement.measured_at,
+    ).count()
     created_count = 0
     for level, (role, offset) in LEVEL_STARTS.items():
-        if elapsed < offset or (strict_thresholds and offset and elapsed <= offset):
+        reading_threshold_reached = out_of_range_readings >= READING_ESCALATION_COUNTS[level]
+        time_threshold_reached = elapsed >= offset and not (
+            strict_thresholds and offset and elapsed <= offset
+        )
+        if not reading_threshold_reached and not time_threshold_reached:
             continue
         recipients = user_model.objects.filter(
             operator_profile__role=role, is_active=True

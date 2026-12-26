@@ -53,8 +53,8 @@ stale/older measurement   →  does NOT resolve
 | Level | First due | Then |
 |---|---|---|
 | Technicien (`TECH`) | t = 0 | every 20 min |
-| Responsable (`MANAGER`) | t = 1 h | every 20 min |
-| Direction (`CEO`) | t = 2 h | every 20 min |
+| Responsable (`MANAGER`) | t = 1 h or out-of-range reading 4, whichever comes first | every 20 min |
+| Direction (`CEO`) | t = 2 h or out-of-range reading 7, whichever comes first | every 20 min |
 
 - The single user assigned to each unique role receives that role's notification.
 - A sent-but-unacknowledged notification is marked **missed** at its 20-minute deadline.
