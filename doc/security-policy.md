@@ -9,7 +9,7 @@
   `coldchain/v1/refrigerators/<refrigerator-uuid>/measurements`.
 - Le broker n'est jamais anonyme (`allow_anonymous false`). L'adaptateur Django (`manage.py mqtt_ingest`) souscrit au topic, valide le topic et le payload, puis appelle le même service d'ingestion que l'HTTP.
 - Aucun client MQTT n'écrit directement dans la base ; seul le service d'ingestion crée mesures/incidents.
-- L'ingestion HTTP (simulateur/compatibilité) exige `Authorization: Ingest <INGEST_TOKEN>` ; ce jeton donne uniquement accès à l'ingestion, jamais aux API de lecture.
+- L'ingestion HTTP versionnée exige `Authorization: Ingest <INGEST_TOKEN>` ; ce jeton donne uniquement accès à l'ingestion, jamais aux API de lecture.
 
 ## Accès humains
 

@@ -56,7 +56,6 @@ INSTALLED_APPS = [
     "accounts.apps.AccountsConfig",
     "monitoring.apps.MonitoringConfig",
     "audit.apps.AuditConfig",
-    "DHT",
     "rest_framework",
 ]
 

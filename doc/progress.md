@@ -41,7 +41,7 @@ Les CDC historiques (`doc/cahier-des-charges-coldchain-v1.md`, `doc/cdc-coldchai
   - seed des 4 comptes (`admin`, `n1`, `n2`, `n3`) et 3 réfrigérateurs ;
   - CSRF, login session des 4 rôles, `/users/me/`, restrictions 403/404/405/409 attendues ;
   - résumé/historique des mesures, matrice des rôles incidents et exports CSV (en-têtes exacts) ;
-  - ingestion HTTP : `201`, rejeu idempotent `200`, conflit `409` ; adaptateur legacy `/api/post` (`201`/`200`) ; jeton absent/invalide `403` ;
+  - ingestion HTTP versionnée : `201`, rejeu idempotent `200`, conflit `409` ; jeton absent/invalide `403` ;
   - ouverture d'incident, timeline, commentaire avant acquittement `409`, acquittement `201` puis `200`, commentaire `201`, résolution par mesure dans la plage, visibilité CEO et timeline `resolved` ;
   - MQTT : anonyme et mauvais mot de passe refusés, mesure acceptée, doublon sans nouvelle ligne, payload invalide rejeté ;
   - suppression confirmée des routes d'écriture frigo (`405`), de création de seuil (`404`) et d'audit API (`404`).

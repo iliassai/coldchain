@@ -9,7 +9,7 @@ info:
     - Le capteur publie en MQTT sur `coldchain/v1/refrigerators/<refrigerator-uuid>/measurements`
       vers un broker privé authentifié ; l'adaptateur Django (`manage.py mqtt_ingest`) appelle
       le même service d'ingestion que l'endpoint HTTP.
-    - L'ingestion HTTP (simulateur / compatibilité) utilise `Authorization: Ingest <INGEST_TOKEN>`.
+    - L'ingestion HTTP versionnée utilise `Authorization: Ingest <INGEST_TOKEN>`.
     - Les comptes, rôles, réfrigérateurs, politiques de seuil et le journal d'audit sont gérés
       dans l'administration Django (`/admin/`).
     - Le navigateur utilise une session Django + CSRF (même origine via reverse proxy).
@@ -26,7 +26,6 @@ tags:
   - name: Incidents
   - name: Notifications
   - name: Exports
-  - name: Legacy
 paths:
   /api/v1/health/live/:
     get:
@@ -117,7 +116,7 @@ paths:
   /api/v1/ingest/measurements/:
     post:
       tags: [Ingestion]
-      summary: Ingérer une mesure (simulateur HTTP / compatibilité)
+      summary: Ingérer une mesure via HTTP versionné
       security:
         - ingestToken: []
       requestBody:
@@ -325,52 +324,6 @@ paths:
             text/csv:
               schema: { type: string }
         '403': { description: Profil opérateur requis }
-  /api/post:
-    post:
-      tags: [Legacy]
-      summary: Adaptateur historique d'ingestion (champs temp/hum + en-tête Idempotency-Key)
-      security:
-        - ingestToken: []
-      parameters:
-        - { name: Idempotency-Key, in: header, required: true, schema: { type: string, maxLength: 128 } }
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [refrigerator_id, temp]
-              properties:
-                refrigerator_id: { type: string, format: uuid }
-                temp: { type: number }
-                hum: { type: number, nullable: true }
-      responses:
-        '201':
-          description: Mesure créée (réponse legacy temp/hum/dt)
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/LegacyMeasurement' }
-        '200':
-          description: Rejeu idempotent
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/LegacyMeasurement' }
-  /api/get:
-    get:
-      tags: [Legacy]
-      summary: Lire l'ancienne table Dht11 (prototype, sans authentification)
-      security: []
-      responses:
-        '200':
-          description: Anciennes mesures
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items: { type: object }
 components:
   securitySchemes:
     sessionAuth:
@@ -650,10 +603,3 @@ components:
         events:
           type: array
           items: { $ref: '#/components/schemas/TimelineEvent' }
-    LegacyMeasurement:
-      type: object
-      properties:
-        id: { type: string, format: uuid }
-        temp: { type: string }
-        hum: { type: string, nullable: true }
-        dt: { type: string, format: date-time }

@@ -42,8 +42,8 @@ The read APIs, MQTT adapter and MQTT ESP8266 firmware, CSV exports, silent-senso
 
 - Project: `projet` (`projet/settings.py`, `projet/urls.py`).
 - Apps: `accounts`, `monitoring`, legacy `DHT`.
-- `projet/urls.py` includes `DHT.urls` and mounts `/dashboard/` to a static template.
-- All v1 API routes are currently declared in `DHT/urls.py` (that is historical; adding routes there is fine for now, but prefer `monitoring/urls.py` + `include()` if you refactor).
+- `projet/urls.py` includes `monitoring.urls`; the prototype DHT app, dashboard template, and unversioned HTTP routes were removed.
+- Active API routes are declared in `monitoring/urls.py`.
 
 ### Models — `monitoring/models.py`
 
@@ -79,7 +79,7 @@ Fields: `email` (unique, `USERNAME_FIELD`), `full_name`, `telegram_chat_id`, `ro
 - `HumanOperatorAPIView`: `SessionAuthentication`, `BasicAuthentication`, `IsAuthenticated` + `IsHumanOperator`.
 - Read endpoints: `IncidentListView` (`GET /api/v1/incidents/`), `IncidentDetailView`, `IncidentTimelineView`.
 - Write endpoints: `NotificationAcknowledgeView`, `NotificationCommentView`.
-- Ingest: `MeasurementIngestView` (`POST /api/v1/ingest/measurements/`), `LegacyMeasurementIngestView` (`POST /api/post`).
+- Ingest: `MeasurementIngestView` (`POST /api/v1/ingest/measurements/`); sensor delivery uses the MQTT adapter.
 - Helpers: `_may_view_history(user)` is `role in ("ADMIN", "OPERATOR_3")`; `_include_test_data(request)`; `_accessible_incidents(user)`; `_accessible_notifications(user)`; `_query_datetime(request, name)`.
 
 ### Permissions — `monitoring/permissions.py`
@@ -93,11 +93,11 @@ Fields: `email` (unique, `USERNAME_FIELD`), `full_name`, `telegram_chat_id`, `ro
 
 ### Serializers — `monitoring/serializers.py`
 
-- Existing: `MeasurementIngestSerializer`, `LegacyMeasurementIngestSerializer`, `MeasurementSerializer`, `LegacyMeasurementResponseSerializer`, `IncidentMeasurementSerializer`, `IncidentUserSerializer`, `IncidentAcknowledgementSerializer`, `IncidentCommentSerializer`, `IncidentNotificationSerializer`, `ThresholdPolicySnapshotSerializer`, `IncidentSerializer`, `IncidentCommentCreateSerializer`.
+- Existing: `MeasurementIngestSerializer`, `MqttMeasurementIngestSerializer`, `MeasurementSerializer`, `IncidentMeasurementSerializer`, `IncidentUserSerializer`, `IncidentAcknowledgementSerializer`, `IncidentCommentSerializer`, `IncidentNotificationSerializer`, `ThresholdPolicySnapshotSerializer`, `IncidentSerializer`, `IncidentCommentCreateSerializer`.
 
 ### URL wiring
 
-- `DHT/urls.py` currently owns `/api/v1/...` paths. `projet/urls.py` mounts `DHT.urls` at `/`.
+- `monitoring/urls.py` owns `/api/v1/...` paths. `projet/urls.py` mounts `monitoring.urls` at `/`.
 - Routes to add will live under `/api/v1/`.
 
 ### Environment / tests

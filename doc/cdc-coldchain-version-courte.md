@@ -18,7 +18,7 @@ L'objectif est simple : **ne jamais laisser une dérive de température passer i
 ## 2. Notre proposition
 
 - Acquérir automatiquement température et humidité toutes les 20 minutes, par capteur.
-- Recevoir les mesures par MQTT, transport V1 du capteur : broker privé et authentifié, identité portée par l'UUID du capteur dans le topic et validée côté serveur. HTTP(S) reste disponible pour le simulateur et la compatibilité.
+- Recevoir les mesures du capteur par MQTT, transport V1 : broker privé et authentifié, identité portée par l'UUID du réfrigérateur dans le topic et validée côté serveur. L'API HTTP versionnée reste disponible pour les intégrations autorisées.
 - Définir une plage autorisée globale ou propre à chaque réfrigérateur (2–8 °C par défaut).
 - Ouvrir un incident dès qu'une mesure sort de la plage, et le clôturer au retour dans la plage.
 - Alerter le Technicien, puis le Responsable et la Direction selon une escalade temporelle, avec rappels toutes les 20 minutes.
@@ -103,7 +103,7 @@ L'accusé de réception n'arrête ni les rappels ni l'escalade. Si l'ordonnanceu
 ### Fiabilité
 
 - Chaque mesure est rattachée à un capteur identifié et actif. En HTTP, un credential capteur révocable authentifie l'appareil ; en MQTT, le compte du broker authentifie le transport et l'UUID du topic identifie le capteur.
-- MQTT est le transport V1 du capteur ; l'identité vient de l'UUID du topic, validée côté serveur. HTTP(S) reste le transport de compatibilité. Les deux appliquent les mêmes contrôles et le même service d'ingestion.
+- MQTT est le transport V1 du capteur ; l'identité vient de l'UUID du réfrigérateur dans le topic, validée côté serveur. `/api/v1/ingest/measurements/` reste disponible pour les intégrations HTTP. Les deux appliquent les mêmes contrôles et le même service d'ingestion.
 - Chaque mesure porte une clé d'idempotence : un rejeu ne crée pas de doublon.
 - Les dates de mesure et de réception sont conservées.
 - Une mesure ancienne reste dans l'historique mais ne pilote pas l'état courant.

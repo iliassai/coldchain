@@ -166,19 +166,6 @@ class HttpIngestTests(TestCase):
         self.assertEqual(Measurement.objects.count(), 1)
 
     @override_settings(INGEST_TOKEN="test-token")
-    def test_legacy_ingest_accepts_valid_token(self):
-        self.client.credentials(HTTP_AUTHORIZATION="Ingest test-token")
-        res = self.client.post(
-            "/api/post",
-            {"refrigerator_id": str(self.fridge.pk), "temp": "5.0", "hum": "40.0"},
-            format="json",
-            HTTP_IDEMPOTENCY_KEY="legacy-1",
-        )
-        self.assertEqual(res.status_code, 201)
-        self.assertIn("temp", res.data)
-        self.assertEqual(Measurement.objects.get().external_id, "legacy-1")
-
-    @override_settings(INGEST_TOKEN="test-token")
     def test_human_cannot_use_ingest_token_on_read_api(self):
         self.client.credentials(HTTP_AUTHORIZATION="Ingest test-token")
         res = self.client.get("/api/v1/refrigerators/")
@@ -257,13 +244,17 @@ class MqttTests(TestCase):
 
 class ReadApiTests(TestCase):
     def setUp(self):
-        self.admin = make_user("admin@test.local", is_superuser=True, password="adminpass123")
+        self.operator = make_user(
+            "operator@test.local",
+            role=OperatorProfile.Role.CEO,
+            password="operatorpass123",
+        )
         self.fridge = Refrigerator.objects.create(name="Fridge A", location="Lab")
         replace_threshold_policy(refrigerator=None, min_temperature=2, max_temperature=8, effective_from=timezone.now() - timedelta(days=1))
         record_measurement(refrigerator_id=self.fridge.pk, external_id="r1", temperature=Decimal("4.0"), measured_at=timezone.now() - timedelta(minutes=10))
         record_measurement(refrigerator_id=self.fridge.pk, external_id="r2", temperature=Decimal("12.0"), measured_at=timezone.now() - timedelta(minutes=5))
         self.client = APIClient()
-        self.client.force_authenticate(user=self.admin)
+        self.client.force_authenticate(user=self.operator)
 
     def test_refrigerator_list_shape(self):
         res = self.client.get("/api/v1/refrigerators/")

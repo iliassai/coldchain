@@ -1,6 +1,7 @@
 from django.urls import path
 
-from monitoring.views import (
+from .health import live, ready
+from .views import (
     AuthCSRFView,
     AuthLoginView,
     AuthLogoutView,
@@ -18,16 +19,10 @@ from monitoring.views import (
     RefrigeratorMeasurementHistoryView,
     RefrigeratorMeasurementSummaryView,
 )
-from monitoring.health import live, ready
-
-from . import api, views
 
 urlpatterns = [
     path("api/v1/health/live/", live, name="health-live"),
     path("api/v1/health/ready/", ready, name="health-ready"),
-    path('test/', views.test),
-    path("api/get", api.Dlist, name='json'),
-    path("api/post", api.Dhtviews.as_view(), name='json'),
     path("api/v1/ingest/measurements/", MeasurementIngestView.as_view(), name="measurement-ingest"),
     path("api/v1/auth/csrf/", AuthCSRFView.as_view(), name="auth-csrf"),
     path("api/v1/auth/login/", AuthLoginView.as_view(), name="auth-login"),

@@ -39,8 +39,6 @@ from .serializers import (
     IncidentCommentSerializer,
     IncidentNotificationSerializer,
     IncidentSerializer,
-    LegacyMeasurementIngestSerializer,
-    LegacyMeasurementResponseSerializer,
     LoginSerializer,
     MeasurementHistorySerializer,
     MeasurementIngestSerializer,
@@ -431,34 +429,6 @@ class MeasurementIngestView(APIView):
         )
         return Response(
             MeasurementSerializer(measurement).data,
-            status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
-        )
-
-
-class LegacyMeasurementIngestView(APIView):
-    """Compatibility adapter for the old temp/hum payload at /api/post."""
-
-    authentication_classes = (IngestTokenAuthentication,)
-    permission_classes = (IsIngestToken,)
-
-    def post(self, request):
-        external_id = request.headers.get("Idempotency-Key", "").strip()
-        if not external_id:
-            raise ValidationError({"Idempotency-Key": "This header is required for safe retries."})
-        if len(external_id) > 128:
-            raise ValidationError({"Idempotency-Key": "Must be at most 128 characters."})
-
-        serializer = LegacyMeasurementIngestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        data = serializer.validated_data
-        measurement, created = record_measurement(
-            refrigerator_id=data["refrigerator_id"],
-            external_id=external_id,
-            temperature=data["temp"],
-            humidity=data.get("hum"),
-        )
-        return Response(
-            LegacyMeasurementResponseSerializer(measurement).data,
             status=status.HTTP_201_CREATED if created else status.HTTP_200_OK,
         )
 

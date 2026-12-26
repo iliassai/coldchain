@@ -19,7 +19,7 @@ This is the active implementation branch. Keep the current work focused on compl
 
 Original bounded task prompt (completed on the implementation branch):
 
-> Implement the first backend foundation for Cold Chain in Django. Add a custom email-based user model and role field before creating any migrations for new domain models. Add refrigerator, sensor, threshold policy, and measurement models with the key invariants from `doc/backend-architecture.md`. Implement authenticated, idempotent sensor measurement ingestion and retain `/api/post` as a compatibility adapter to the same ingestion service. Add migrations and focused tests. Do not implement incident escalation, push notifications, CSV export, or frontend/mobile clients in this task. Report changed files, migration implications, tests run, and unresolved decisions.
+> Historical implementation plan. The originally planned `/api/post` adapter has since been removed; current HTTP integrations use `/api/v1/ingest/measurements/`.
 
 This is the highest-risk foundation because Django’s custom user model is difficult to introduce after Django’s built-in auth migrations have already been applied. The repository already has a `DHT` initial migration, so the Agent must inspect `showmigrations` and determine whether the existing SQLite database is disposable or whether a migration path is needed before changing `AUTH_USER_MODEL`. Do not assume that “before new feature migrations” makes an already-migrated database safe. Also preserve existing data/API behavior where practical and avoid silently dropping legacy `Dht11` measurements. If a data migration is not safe to automate, document a manual migration path.
 
@@ -54,7 +54,7 @@ Keep each task independently reviewable. The tasks can be separate commits or fo
 - [x] Add refrigerator, sensor, credential, threshold policy, and measurement models.
 - [x] Add validation for threshold ranges, policy time periods, device status, timestamps, numeric bounds, and idempotency keys.
 - [x] Implement a sensor-specific credential and `/api/v1/ingest/measurements/` endpoint.
-- [x] Route `/api/post` through the same service while preserving its compatibility payload.
+- [x] Route the versioned HTTP ingestion endpoint through the shared measurement service.
 - [x] Decision documented: do not import legacy `Dht11` rows; keep the old database separate because its data is not needed during development.
 
 ### 2. Incident lifecycle, operator workflow, and audit
@@ -131,7 +131,7 @@ Run the complete test suite after each task and before merge. Tests should use D
 
 - **Models and migrations:** user email uniqueness and roles; threshold min/max validation and non-overlapping effective periods; model relationships and deletion protection; migrations apply from an empty database and from the current schema.
 - **Ingestion:** valid reading accepted; invalid/missing/out-of-range payload fields rejected; sensor credential required; credential cannot write for another sensor; revoked/inactive credentials rejected; timestamps and future-skew rules enforced; duplicate external ID/idempotency key does not create a second measurement or rerun incident processing.
-- **Legacy compatibility:** current `/api/post` payload is accepted through the shared service during migration; `/api/get` response shape remains compatible until deprecation is agreed.
+- **Legacy cleanup:** `/api/post`, `/api/get`, and the old `Dht11` table have been removed; MQTT and the versioned HTTP ingestion endpoint remain.
 - **Incident lifecycle:** below-minimum and above-maximum readings open incidents; in-range newer reading resolves; acknowledgement alone does not resolve; repeated abnormal samples do not create duplicate open incidents; threshold overrides and effective dates select the right policy; stale readings do not close incidents.
 - **Concurrency:** simultaneous ingestion for the same refrigerator does not create multiple open incidents. Run this test against PostgreSQL; SQLite does not validate PostgreSQL row-locking semantics.
 - **Permissions:** each role can perform only allowed actions; level 1/2 cannot access resolved history or CSV exports; level 3 can access history/exports and thresholds but cannot manage users; unauthenticated and sensor-authenticated clients cannot use human-only endpoints.

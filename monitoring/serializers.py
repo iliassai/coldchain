@@ -67,22 +67,6 @@ class MqttMeasurementIngestSerializer(serializers.Serializer):
         return value
 
 
-class LegacyMeasurementIngestSerializer(serializers.Serializer):
-    refrigerator_id = serializers.UUIDField()
-    temp = serializers.DecimalField(max_digits=6, decimal_places=2)
-    hum = serializers.DecimalField(max_digits=5, decimal_places=2, required=False, allow_null=True)
-
-    def validate_temp(self, value):
-        if value < -100 or value > 100:
-            raise serializers.ValidationError("Temperature must be between -100 and 100 °C.")
-        return value
-
-    def validate_hum(self, value):
-        if value is not None and (value < 0 or value > 100):
-            raise serializers.ValidationError("Humidity must be between 0 and 100 percent.")
-        return value
-
-
 class MeasurementSerializer(serializers.Serializer):
     id = serializers.UUIDField(read_only=True)
     refrigerator = serializers.UUIDField(source="refrigerator_id", read_only=True)
@@ -188,13 +172,6 @@ class RefrigeratorListSerializer(serializers.ModelSerializer):
 
 class RefrigeratorDetailSerializer(RefrigeratorListSerializer):
     pass
-
-
-class LegacyMeasurementResponseSerializer(serializers.Serializer):
-    id = serializers.UUIDField(read_only=True)
-    temp = serializers.DecimalField(source="temperature", max_digits=6, decimal_places=2, read_only=True)
-    hum = serializers.DecimalField(source="humidity", max_digits=5, decimal_places=2, allow_null=True, read_only=True)
-    dt = serializers.DateTimeField(source="measured_at", read_only=True)
 
 
 class IncidentMeasurementSerializer(serializers.Serializer):

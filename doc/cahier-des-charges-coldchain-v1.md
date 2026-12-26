@@ -516,7 +516,6 @@ Le topic porte l'identité (`coldchain/v1/sensors/{sensor_uuid}/measurements`), 
 | Méthode | Endpoint | Usage |
 |---|---|---|
 | POST | `/api/v1/ingest/measurements/` | Envoi d'une mesure authentifiée par credential capteur |
-| POST | `/api/post` | Adaptateur de compatibilité pour l'ancien payload `temp`/`hum` |
 
 L'ingestion HTTP exige un credential capteur et une clé d'idempotence. Le capteur ne fournit pas lui-même son `sensor_id` : l'identité est déduite du credential côté serveur. Ce chemin reste disponible pour le simulateur, les tests et l'ancien firmware.
 
@@ -568,7 +567,7 @@ L'ingestion HTTP exige un credential capteur et une clé d'idempotence. Le capte
 | **Maintenabilité** | Séparation des responsabilités par domaine ; code lisible ; migrations versionnées ; tests automatisés ; documentation technique à jour. |
 | **Portabilité** | Configuration par variables d'environnement ; SQLite en local et PostgreSQL en production ; pas de dépendance à un poste de développeur particulier. |
 | **Exploitabilité** | Exports CSV compatibles tableur ; sauvegardes et restauration documentées ; logs exploitables ; endpoints de santé ; procédure de rotation des credentials. |
-| **Compatibilité** | MQTT est le transport V1 du capteur ; HTTP(S) et les anciennes routes `/api/get` et `/api/post` restent disponibles pour le simulateur, les tests et la migration, puis sont dépréciées proprement sans modifier le contrat métier. |
+| **Compatibilité** | MQTT est le transport V1 du capteur. Les intégrations HTTP utilisent `/api/v1/ingest/measurements/`; les anciennes routes de prototype `/api/get` et `/api/post` ont été supprimées. |
 | **Disponibilité** | Pas d'exigence de haute disponibilité pour la V1 ; le système doit toutefois résister aux redémarrages de l'ordonnanceur et aux erreurs temporaires du fournisseur de notifications. |
 
 ---
@@ -687,7 +686,7 @@ Cette section est indicative : elle permet de situer le prototype actuel par rap
 | Modèle utilisateur et profils | Implémenté | User email distinct du profil opérateur un-à-un ; rôles TECH, MANAGER, CEO ; administration par Django superuser. |
 | Réfrigérateurs, capteurs et credentials | Implémenté | Modèles, credential haché et révocable, provisioning. |
 | Seuils globaux et par réfrigérateur | Implémenté | Politiques datées, immuables, sans chevauchement. |
-| Ingestion authentifiée et idempotente | Implémenté | `/api/v1/ingest/measurements/` et adaptateur `/api/post`. |
+| Ingestion authentifiée et idempotente | Implémenté | `/api/v1/ingest/measurements/` et ingestion MQTT via `mqtt_ingest`. |
 | Adaptation MQTT V1 | Implémentée | Commande `mqtt_ingest` : validation de l'UUID du topic, appel du service d'ingestion partagé, aucune écriture directe dans les modèles. La configuration du broker privé et le déploiement restent à faire. |
 | Détection et résolution d'incident de température | Implémenté | Transactions atomiques, contrainte d'unicité, gestion des mesures obsolètes. |
 | Notifications et escalade Telegram | Implémenté | N1 à l'ouverture, N2 à 1 h ou à la 4e mesure hors plage, N3 à 2 h ou à la 7e, rappels toutes les 20 min. |

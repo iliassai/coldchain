@@ -5,7 +5,7 @@ Application Django de supervision de la chaîne du froid : un ESP8266 avec un DH
 ```text
 DHT11 → ESP8266 → Wi-Fi → broker Mosquitto → adaptateur Django (mqtt_ingest) → service d'ingestion → SQLite
                                                                                        ↑
-                                                                        POST /api/v1/ingest/measurements/ (simulateur HTTP)
+                                                                        POST /api/v1/ingest/measurements/ (intégrations autorisées)
 Frontend React (dépôt séparé) → /api/v1/ → Django
 ```
 
@@ -16,7 +16,6 @@ Frontend React (dépôt séparé) → /api/v1/ → Django
 - `accounts/` : compte utilisateur email (`User`), profil opérateur unique (`OperatorProfile`, rôles `TECH`, `MANAGER`, `CEO`), chat ID Telegram. Le superutilisateur Django est l'`ADMIN`.
 - `monitoring/` : réfrigérateurs, politiques de seuil effectives dans le temps, mesures, incidents, notifications, acquittements, commentaires ; ingestion HTTP et MQTT ; exports CSV.
 - `audit/` : journal d'audit en ajout seul (`AuditEvent`), consultable en lecture seule dans l'admin Django.
-- `DHT/` : routes historiques (`/api/post`, `/api/get`, `/dashboard/`) et table `Dht11` conservée pour compatibilité.
 - `firmware/esp8266-dht11/` : sketch Arduino du capteur MQTT (secrets dans `secrets.h` ignoré par Git).
 - `deploy/` : fichiers de déploiement simple (Caddy, systemd, Mosquitto, cron, `.env` de production, procédure).
 - `doc/` : documentation ; le frontend React vit dans un dépôt séparé.
@@ -114,8 +113,6 @@ Contrat : [`doc/api/openapi.yaml`](doc/api/openapi.yaml). Vérifications par rô
 | POST | `/api/v1/notifications/<uuid>/comments/` | Commenter une notification acquittée |
 | GET | `/api/v1/exports/measurements.csv` | Export CSV des mesures (tous les opérateurs) |
 | GET | `/api/v1/exports/incidents.csv` | Export CSV des incidents (tous les opérateurs) |
-| POST | `/api/post` | Adaptateur historique (`temp`/`hum`, `Idempotency-Key`, jeton d'ingestion) |
-| GET | `/api/get` | Lit l'ancienne table `Dht11` (prototype) |
 
 Le frontend est dans un dépôt séparé et consomme `/api/v1/` via un proxy same-origin (voir `../coldchain-frontend/README.md`).
 

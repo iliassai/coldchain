@@ -97,7 +97,6 @@ curl -s -i -X POST http://127.0.0.1:8000/api/v1/ingest/measurements/ \
 - Même `external_id` + contenu différent → `409`.
 - Sans jeton d'ingestion ou avec un mauvais jeton → `403`.
 - Mesure hors plage (ex. `12.0`) → ouvre un incident ; mesure suivante dans la plage → le résout.
-- Réentraînement legacy : `POST /api/post` avec `Authorization: Ingest ...`, `Idempotency-Key: <clé>` et `{"refrigerator_id":"<uuid>","temp":"5.0","hum":"40.0"}` → `201`/`200`.
 
 ## 5. Incidents, timeline, acquittement et commentaire
 

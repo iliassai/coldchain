@@ -261,7 +261,7 @@ Do not trust a client-supplied refrigerator ID to authorize a write. Bind the de
 
 MQTT is the V1 transport for the connected sensor; HTTP(S) remains the compatibility/simulator path. In MQTT mode the sensor publishes to `coldchain/v1/sensors/{sensor_uuid}/measurements`, and the topic UUID is the sensor identity, validated server-side against the `Sensor` table. The HTTP device credential is not sent in the MQTT payload; the broker account is the transport authentication.
 
-During migration, `/api/post` accepts the historical `temp`/`hum` body as an adapter to this same service. It still requires `Authorization: Sensor <credential-id>.<secret>` and an `Idempotency-Key` header; retries must reuse the key. It stores into the new `Measurement` table. The old `/api/get` continues to read historical `Dht11` rows until a separate read API replaces it.
+The current implementation keeps one versioned HTTP ingestion endpoint (`/api/v1/ingest/measurements/`) alongside MQTT. The prototype `/api/post` and `/api/get` routes and the old `Dht11` table have been removed; refrigerator and measurement read APIs replace the prototype read route.
 
 ### Measurements and monitoring
 
@@ -298,7 +298,7 @@ Test incidents are hidden by default from operator APIs. An explicit `include_te
 | GET | `/health/live/` | Process liveness for orchestration; no sensitive data. |
 | GET | `/health/ready/` | Readiness including database/queue connectivity; restrict detailed output. |
 
-Legacy `/api/get` and `/api/post` can remain during device migration, but should call the same validation and domain services. Deprecate them once the firmware uses MQTT and the compatibility read API replaces `/api/get`.
+The prototype `/api/get` and `/api/post` routes are removed. New clients should use MQTT for sensor transport or the versioned `/api/v1/` API where HTTP integration is needed.
 
 ### MQTT ingestion adapter (V1 sensor transport)
 

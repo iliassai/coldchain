@@ -15,7 +15,7 @@
 - MQTT TP: `temp/TP IoT – Communication MQTT avec Django et ESP8266 (DHT11 + LED).pdf` (7 pages) and `temp/IOT_MQTT/` (Django project, `mqtt_subscriber` management command, Mosquitto settings, dashboard).
 - MQTT ESP sketch: `temp/esp8266_dht_led.ino` (publishes DHT11 readings, subscribes to an LED command topic).
 - Project docs: `README.md`, `doc/backend-architecture.md`, `doc/backend-implementation-plan.md`, `doc/progress.md`, `doc/frontend-*.md`, `doc/sensor-onboarding.md`.
-- Current code: `accounts/`, `monitoring/`, `DHT/`, `projet/`, firmware.
+- Current code: `accounts/`, `monitoring/`, `projet/`, firmware. The prototype Django `DHT/` app has been removed; historical TP source remains under `temp/`.
 - Previous implementation checkpoint verification (before the 17 Dec alignment changes):
   - `python manage.py check` → no issues.
   - `python manage.py test` → **45 tests passed**.
@@ -190,7 +190,7 @@ The MQTT TP (`temp/IOT_MQTT` + `temp/esp8266_dht_led.ino`) is a separate four-ho
 - `Refrigerator`, `Sensor`, `SensorCredential`, `ThresholdPolicy`, `Measurement`.
 - Hashed/revocable sensor credentials and one-time provisioning command.
 - Authenticated, idempotent ingestion at `/api/v1/ingest/measurements/`.
-- Legacy `/api/post` adapter using the same secure service.
+- Versioned `/api/v1/ingest/measurements/` HTTP endpoint using the shared secure service; old `/api/post` adapter removed.
 - Atomic temperature incident creation/resolution.
 - One open live incident per refrigerator across all kinds, database constraint + row lock.
 - Stale and idempotent replay handling.
